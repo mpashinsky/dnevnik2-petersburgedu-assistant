@@ -1,0 +1,399 @@
+import { createServer } from 'node:http';
+import { readFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { spawn } from 'node:child_process';
+
+const root = new URL('../petersburgedu-homework/', import.meta.url);
+const manifest = JSON.parse(readFileSync(new URL('manifest.json', root)));
+for (const file of [manifest.background.service_worker, ...manifest.content_scripts.flatMap(entry => [...entry.js, ...(entry.css ?? [])])]) {
+  readFileSync(new URL(file, root));
+}
+const scripts = manifest.content_scripts.flatMap(entry => entry.js).map(file => readFileSync(new URL(file, root), 'utf8'));
+const styles = manifest.content_scripts.flatMap(entry => entry.css ?? []).map(file => readFileSync(new URL(file, root), 'utf8')).join('\n');
+// Expose only the lifecycle check in the test copy; production code stays private.
+scripts[1] = scripts[1].replace('  let remove = null;', '  window.checkViewForTest = checkView;\n  let remove = null;');
+const setup = `
+const storedForTest = {};
+const storageListeners = new Set();
+let backgroundListener;
+window.chrome = {
+  runtime: {
+    id: 'test-extension',
+    onMessage: { addListener(fn) { backgroundListener = fn; } },
+    sendMessage(message) {
+      return new Promise(resolve => backgroundListener(message, {id:'test-extension', tab:{id:1}}, resolve));
+    }
+  },
+  storage: {
+    onChanged: { addListener(fn) { storageListeners.add(fn); }, removeListener(fn) { storageListeners.delete(fn); } },
+    local: {
+      async get(keys) { return Object.fromEntries((Array.isArray(keys) ? keys : [keys]).map(key => [key, storedForTest[key]])); },
+      async set(values) {
+        const changes = {};
+        for (const [key, newValue] of Object.entries(values)) {
+          changes[key] = {oldValue: storedForTest[key], newValue};
+          storedForTest[key] = newValue;
+        }
+        for (const listener of storageListeners) listener(changes, 'local');
+      }
+    }
+  }
+};
+` + readFileSync(new URL('background.js', root), 'utf8');
+const suite = `
+(async () => {
+  const checks = [];
+  function check(condition, name) {
+    if (!condition) throw new Error(name);
+    checks.push(name);
+  }
+  const panel = () => document.getElementById('petersburgedu-homework-checklist');
+  checkViewForTest();
+  check(panel()?.shadowRoot.querySelector('.launch'), 'Button before schedule data arrives');
+  const grid = document.createElement('list-events');
+  grid.style.cssText = 'display:block;width:0;height:0;overflow:visible';
+  grid.innerHTML = '<div style="width:200px;height:100px">Математика<br>1 урок</div>';
+  document.body.append(grid);
+  check(grid.getBoundingClientRect().width === 0, 'Fixture has zero-size component host');
+  check(homeworkDiary.schedule() === grid, 'Visible children of zero-size Angular host');
+  grid.style.display = 'none';
+  check(homeworkDiary.schedule() === null, 'Hidden grid is ignored');
+  grid.remove();
+  const host = document.createElement('div');
+  document.body.append(host);
+  host.attachShadow({mode:'open'}).append(grid);
+  grid.style.display = 'block';
+  check(homeworkDiary.schedule() === grid, 'Grid inside open Shadow DOM');
+  host.remove();
+  const iframe = document.createElement('iframe');
+  const loaded = new Promise(resolve => iframe.onload = resolve);
+  iframe.src = '/frame';
+  document.body.append(iframe);
+  await loaded;
+  const frameGrid = iframe.contentDocument.querySelector('list-events');
+  check(homeworkDiary.schedule() === frameGrid, 'Grid in same-origin iframe');
+  iframe.contentWindow.checkViewForTest();
+  check(!iframe.contentDocument.getElementById('petersburgedu-homework-checklist'), 'No duplicate panel inside iframe');
+  check(iframe.contentWindow.homeworkDiaryForTest.ownsPanel() === false, 'Outer schedule owns the panel');
+  const oldBody = document.body;
+  document.documentElement.replaceChild(document.createElement('body'), oldBody);
+  check(panel()?.isConnected, 'Panel survives replacement of app body');
+  history.pushState({}, '', '/profile');
+  checkViewForTest();
+  check(!panel(), 'Panel removed after SPA navigation away');
+  history.pushState({}, '', '/schedule/');
+  checkViewForTest();
+  check(!!panel(), 'Panel returns after SPA navigation to schedule');
+  history.pushState({}, '', '/#/schedule');
+  checkViewForTest();
+  check(!!panel(), 'Hash route supported');
+  checkViewForTest();
+  check(document.querySelectorAll('#petersburgedu-homework-checklist').length === 1, 'Repeated checks keep a single panel');
+
+  history.pushState({}, '', '/schedule');
+  const fixture = document.createElement('main');
+  fixture.innerHTML = '<div><div>Обучающийся</div><strong>Тестовый Ученик</strong></div>' +
+    '<div style="position:absolute;left:20px;top:100px;width:180px">Понедельник<br>16.11.26</div>' +
+    '<div style="position:absolute;left:220px;top:100px;width:180px">Вторник<br>17.11.26</div>' +
+    '<div style="position:absolute;left:20px;top:150px;width:180px" class="schedule-event">' +
+      '<div>Математика</div><div>1 урок</div><div>Тема урока</div>' +
+      '<div class="schedule-event__homework">Домашнее задание:<button class="schedule-event__icon-button"><feature-icon width="12" height="12"><div class="icon" style="width:12px;height:12px"><svg width="12" height="13" viewBox="0 0 12 13"><path d="M1 2H4C4.53 2 5.04 2.21 5.41 2.59C5.79 2.96 6 3.47 6 4V11"/><path d="M11 2H8C7.47 2 6.96 2.21 6.59 2.59C6.21 2.96 6 3.47 6 4V11"/></svg></div></feature-icon></button></div></div>' +
+    '<div style="position:absolute;left:220px;top:150px;width:180px" class="schedule-event">' +
+      '<div>Математика</div><div>1 урок</div><div>Следующий урок</div></div>';
+  document.body.append(fixture);
+  let capturedBookClicks = 0;
+  let openedHomework = 0;
+  const fixtureButton = fixture.querySelector('button');
+  const fixtureIcon = fixtureButton.querySelector('feature-icon');
+  // Match the real page: capture on BUTTON, opening handler on FEATURE-ICON.
+  fixtureButton.addEventListener('click', () => capturedBookClicks++, true);
+  fixtureIcon.onclick = () => {
+    openedHomework++;
+    const modal = document.createElement('div');
+    modal.setAttribute('role', 'dialog');
+    modal.style.cssText = 'position:fixed;left:20px;top:300px;width:300px;background:white';
+    modal.innerHTML = '<h2>Домашнее задание на следующий урок</h2><div>Описание</div><p>Решить задачу 42</p><button aria-label="Закрыть"><feature-icon>×</feature-icon></button>';
+    modal.querySelector('feature-icon').onclick = () => modal.remove();
+    // Simulate lazy network loading of the modal.
+    setTimeout(() => document.body.append(modal), 150);
+  };
+  fixtureButton.click();
+  check(capturedBookClicks === 1 && openedHomework === 0,
+    'Real-page event layout: button click reaches capture but misses child handler');
+  const fallbackGrid = homeworkDiary.schedule();
+  check(fallbackGrid === document.body, 'Find lessons without list-events wrapper');
+  const snapshot = homeworkDiary.snapshot(fallbackGrid);
+  check(snapshot.columns.length === 2, 'Parse weekday and date on separate lines');
+  check(snapshot.lessons.length === 2 && snapshot.unmatched === 0, 'Parse lessons and match homework book');
+  check(snapshot.lessons[0].date === '2026-11-16', 'Match lesson to its date column');
+  check(homeworkDiary.dueDate(snapshot.lessons[0], snapshot.lessons) === '2026-11-17', 'Deadline is next lesson of same subject');
+  async function waitFor(predicate, name) {
+    for (let attempt = 0; attempt < 100; attempt++) {
+      if (predicate()) return;
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+    throw new Error(name + ': ' + panel()?.shadowRoot.querySelector('.status').textContent);
+  }
+  panel().shadowRoot.querySelector('.launch').click();
+  await waitFor(() => !panel().shadowRoot.querySelector('.empty').hidden, 'Open saved empty list');
+  check(openedHomework === 0 && capturedBookClicks === 1,
+    'Opening panel does not click homework or start synchronization');
+  panel().shadowRoot.querySelector('.refresh').click();
+  await waitFor(() => panel().shadowRoot.querySelectorAll('.task').length === 1, 'Import task after explicit Refresh click');
+  await waitFor(() => !panel().shadowRoot.querySelector('.refresh').disabled, 'Finish explicit import');
+  panel().shadowRoot.querySelector('.close').click();
+  panel().shadowRoot.querySelector('.launch').click();
+  check(openedHomework === 1 && panel().shadowRoot.querySelectorAll('.task').length === 1,
+    'Reopening panel shows saved task without another import');
+  check(panel().shadowRoot.querySelector('.description').textContent === 'Решить задачу 42', 'Collect homework through delayed dialog and background storage');
+  const checkbox = panel().shadowRoot.querySelector('input');
+  checkbox.click();
+  await waitFor(() => panel().shadowRoot.querySelector('.done').textContent.includes('1'), 'Mark task complete');
+  panel().shadowRoot.querySelector('.refresh').click();
+  await waitFor(() => panel().shadowRoot.querySelector('.status').textContent === 'Считано заданий за неделю: 1.' && !panel().shadowRoot.querySelector('.refresh').disabled, 'Refresh week');
+  panel().shadowRoot.querySelector('.done').click();
+  check(panel().shadowRoot.querySelector('input')?.checked, 'Repeated import preserves completion');
+  check(Object.values(storedForTest).some(tasks => Array.isArray(tasks) && tasks.length === 1 && tasks[0].done), 'Background persists one task without duplicates');
+
+
+  check(openedHomework === 2 && capturedBookClicks === 3,
+    'Import and refresh invoke icon and button capture exactly once each');
+  check(!document.querySelector('[role="dialog"]'), 'Close dialog using nested feature-icon');
+  const learnerName = fixture.querySelector('strong');
+  learnerName.textContent = 'Другой Ученик';
+  await waitFor(() => panel().shadowRoot.querySelector('.learner').textContent === 'Другой Ученик' &&
+    !panel().shadowRoot.querySelector('.empty').hidden, 'Load saved list for another learner');
+  check(openedHomework === 2 && panel().shadowRoot.querySelectorAll('.task').length === 0,
+    'Changing learner does not start synchronization');
+  learnerName.textContent = 'Тестовый Ученик';
+  await waitFor(() => panel().shadowRoot.querySelector('.learner').textContent === 'Тестовый Ученик' &&
+    panel().shadowRoot.querySelector('.done').textContent.includes('1'), 'Restore original saved learner list');
+  check(openedHomework === 2, 'Returning to learner loads saved completion without import');
+  fixtureIcon.onclick = null;
+
+  // Portal overlays need not have role=dialog, a homework title, or Description.
+  const book = fixture.querySelector('button');
+  book.onclick = () => {
+    const overlay = document.createElement('div');
+    overlay.style.cssText = 'position:fixed;left:20px;top:300px;width:300px;min-height:100px;background:white';
+    overlay.innerHTML = '<h3>Задание к уроку</h3><div>Загрузка…</div><button>×</button>';
+    overlay.querySelector('button').onclick = () => overlay.remove();
+    document.body.append(overlay);
+    setTimeout(() => overlay.querySelector('div').textContent = 'Прочитать параграф 12', 400);
+  };
+  const plain = await homeworkDiary.readHomework(book);
+  check(plain?.description === 'Прочитать параграф 12', 'Read new plain overlay without dialog role or Description heading');
+  check(!document.body.innerText.includes('Задание к уроку'), 'Close plain overlay before next lesson');
+  const reusable = document.createElement('div');
+  reusable.style.cssText = 'position:fixed;left:20px;top:300px;width:300px;min-height:100px;background:white;display:none';
+  reusable.innerHTML = '<h3>Математика</h3><div>Описание</div><p>Повторить правило</p><button>×</button>';
+  reusable.querySelector('button').onclick = () => reusable.style.display = 'none';
+  document.body.append(reusable);
+  book.onclick = () => reusable.style.display = 'block';
+  const reused = await homeworkDiary.readHomework(book);
+  check(reused?.description === 'Повторить правило', 'Read pre-existing hidden overlay without homework title');
+  check(reusable.style.display === 'none', 'Close reused overlay');
+  reusable.remove();
+  const child = document.createElement('iframe');
+  const childLoaded = new Promise(resolve => child.onload = resolve);
+  child.srcdoc = '<button>Книжка</button>';
+  document.body.append(child);
+  await childLoaded;
+  child.contentDocument.querySelector('button').onclick = () => book.onclick();
+  book.onclick = () => {
+    const overlay = document.createElement('div');
+    overlay.style.cssText = 'position:fixed;left:20px;top:300px;width:300px;min-height:100px;background:white';
+    overlay.innerHTML = '<h3>Детали урока</h3><div>Описание</div><p>Задание из фрейма</p><button>×</button>';
+    overlay.querySelector('button').onclick = () => overlay.remove();
+    document.body.append(overlay);
+  };
+  const fromFrame = await homeworkDiary.readHomework(child.contentDocument.querySelector('button'));
+  check(fromFrame?.description === 'Задание из фрейма', 'Read parent overlay after click inside iframe');
+  child.remove();
+
+
+  // Match the separate subject / daily marks / totals tables from the real DOM.
+  fixture.remove();
+  history.pushState({}, '', '/estimate');
+  checkViewForTest();
+  const gradeFixture = document.createElement('section');
+  const gradeStyle = document.createElement('style');
+  gradeStyle.textContent = '.date-grid {display:grid;grid-template-columns:200px 400px 120px;width:720px} .date-grid__table {border-collapse:collapse;table-layout:fixed;width:100%} .date-grid__table td {height:50px;border:1px solid #e8ecee;padding:10px 16px} .date-grid__cell_type_row-name {width:200px;max-width:200px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#4759da;font-weight:bold}';
+  document.head.append(gradeStyle);
+  const siteGradeColors = document.createElement('style');
+  // Deliberately chosen fixture colors verify reuse of site styles, not hex constants.
+  siteGradeColors.textContent = '.estimate_theme_colour.estimate_view_danger[data-grade-scope] {color:#cb2537} .estimate_theme_colour.estimate_view_severe-warning[data-grade-scope] {color:#da7106} .estimate_theme_colour.estimate_view_warning[data-grade-scope] {color:#c3a811} .estimate_theme_colour.estimate_view_success[data-grade-scope] {color:#24933a}';
+  document.head.append(siteGradeColors);
+  const gradeViews = { 1:'danger', 2:'danger', 3:'severe-warning', 4:'warning', 5:'success' };
+  function gradeCell(values) {
+    return '<td class="date-grid__cell date-grid__cell_type_estimate"><feature-estimate-cell><div class="estimate-cell">' +
+      values.map(value => '<feature-estimate><div data-grade-scope class="estimate estimate_theme_colour estimate_view_' + (gradeViews[value] || 'default') + '"><span class="estimate__value"> ' + value + ' </span></div><v-tooltip><span class="estimate__value">100</span></v-tooltip></feature-estimate>').join('') +
+      '</div></feature-estimate-cell></td>';
+  }
+  function gradeGrid(subjects, grades) {
+    return '<div class="date-grid">' +
+      '<div class="date-grid__container date-grid__container_type_fixed date-grid__container_position_left"><table class="date-grid__table"><thead><tr><th>Предметы:</th></tr></thead>' +
+      subjects.map(name => '<tr class="date-grid__row"><td class="date-grid__cell date-grid__cell_type_row-name" title="' + name + '">' + name + '</td><td></td></tr>').join('') +
+      '<tr class="date-grid__row_footer_true"><td class="date-grid__cell_type_footer">Пропущено дней</td></tr></table></div>' +
+      '<div class="date-grid__container date-grid__container_type_scrollable date-grid__container_position_middle"><table class="date-grid__table"><thead><tr><th>сентябрь 2026</th></tr><tr><th>01 вт</th></tr></thead>' +
+      grades.map(cells => '<tr class="date-grid__row">' + cells.map(gradeCell).join('') + '</tr>').join('') +
+      '<tfoot><tr class="date-grid__row ng-star-inserted">' + gradeCell([999]) + '</tr></tfoot></table></div>' +
+      '<div class="date-grid__container date-grid__container_type_fixed date-grid__container_position_right"><table class="date-grid__table"><thead><tr><th>Итог:</th><th>Пропуски:</th></tr></thead>' +
+      subjects.map(() => '<tr>' + gradeCell([2]) + '<td><feature-missed-day-cell>3 - 30</feature-missed-day-cell></td></tr>').join('') +
+      '<tr><td><feature-total-cell>Пропущено 3 дней из 39</feature-total-cell></td></tr></table></div></div>' +
+      '<div class="date-grid__touch-cells"><span class="estimate__value">1</span><span class="estimate__value">1</span></div>';
+  }
+  const subjects = ['Биология', 'Математика', 'История', 'Предметно-практическое обучение'];
+  gradeFixture.innerHTML = gradeGrid(subjects, [
+    [[1], [5, 3], ['Н', '!', '•'], [5, 3]],
+    [[5, 4, 4], []],
+    [['Н', '!', '•', 'Н', 'Зачёт']],
+    [[5], [5]]
+  ]);
+  document.body.append(gradeFixture);
+  const subjectCells = () => [...gradeFixture.querySelectorAll('.date-grid__cell_type_row-name')];
+  await waitFor(() => subjectCells().every(cell => cell.hasAttribute('data-petedu-average')), 'Show averages after grade page loads');
+  check(subjectCells()[0].getAttribute('data-petedu-average') === '3,40' &&
+    subjectCells()[0].getAttribute('data-petedu-average-count') === '5',
+    'Average includes grade 1 and both grades per day, excludes letters, punctuation, totals, absences, footers and tooltip duplicates');
+  check(subjectCells()[1].getAttribute('data-petedu-average') === '4,33', 'Round repeating average to two decimal places');
+  check(subjectCells()[2].getAttribute('data-petedu-average') === '—', 'No numeric grades displays dash');
+  check(subjectCells()[3].getAttribute('data-petedu-average') === '5,00', 'Whole-number average keeps two decimal places');
+  check(getComputedStyle(subjectCells()[0], '::after').content.includes('3,40') &&
+    getComputedStyle(subjectCells()[0], '::after').position === 'absolute', 'Average badge is styled beside subject text');
+  check(getComputedStyle(subjectCells()[0], '::after').content === '"3,40"', 'Display average without prefix');
+  const meanColor = cell => getComputedStyle(cell, '::after').color;
+  const nativeGrade = grade => [...gradeFixture.querySelectorAll('.date-grid__container_position_middle .estimate__value')]
+    .find(value => !value.closest('v-tooltip') && value.textContent.trim() === String(grade));
+  check(meanColor(subjectCells()[0]) === getComputedStyle(nativeGrade(3)).color &&
+    meanColor(subjectCells()[1]) === getComputedStyle(nativeGrade(4)).color &&
+    meanColor(subjectCells()[3]) === getComputedStyle(nativeGrade(5)).color,
+    'Average colors match rendered marks of nearest integer grade');
+  check(meanColor(subjectCells()[2]) === 'rgb(99, 115, 122)', 'No-grade dash uses neutral color');
+  check(subjectCells().every((cell, index) => cell.textContent === subjects[index] && cell.title === subjects[index]),
+    'Preserve subject text and native title tooltip');
+  check(gradeFixture.querySelectorAll('[data-petedu-average]').length === 4, 'Annotate subjects only, not summary or mobile duplicates');
+  const firstGrade = gradeFixture.querySelector('.date-grid__container_position_middle .estimate__value');
+  firstGrade.textContent = '5';
+  await waitFor(() => subjectCells()[0].getAttribute('data-petedu-average') === '4,20', 'Recalculate when an existing grade changes');
+  check(true, 'Average updates automatically when grade text changes');
+  const savedRow = gradeFixture.querySelector('.date-grid__container_position_middle table').rows[5];
+  const parentOfRow = savedRow.parentNode;
+  savedRow.remove();
+  await waitFor(() => subjectCells().every(cell => !cell.hasAttribute('data-petedu-average')), 'Hide averages while subject and grade rows do not match');
+  parentOfRow.append(savedRow);
+  await waitFor(() => subjectCells().every(cell => cell.hasAttribute('data-petedu-average')), 'Restore averages after table reload');
+  check(true, 'Wait for matching row counts during asynchronous table reload');
+  gradeFixture.innerHTML = gradeGrid(['Математика', 'Биология'], [[[2, 4]], [[5]]]);
+  await waitFor(() => subjectCells()[0].getAttribute('data-petedu-average') === '3,00' &&
+    subjectCells()[1].getAttribute('data-petedu-average') === '5,00', 'Recalculate after period or learner replaces table');
+  check(true, 'Recalculate after table replacement and changed subject order');
+  check(meanColor(subjectCells()[0]) === 'rgb(218, 113, 6)',
+    'Use site color for rounded grade 3 even when only grades 2 and 4 are present');
+  const changedPalette = siteGradeColors.textContent.replace('#da7106', '#bf681a');
+  siteGradeColors.textContent = changedPalette;
+  await waitFor(() => meanColor(subjectCells()[0]) === 'rgb(191, 104, 26)', 'Update palette after site color change');
+  check(true, 'Follow site color changes without changing the mean');
+
+  history.pushState({}, '', '/profile');
+  await waitFor(() => !gradeFixture.querySelector('[data-petedu-average]'), 'Remove averages outside grade page');
+  history.pushState({}, '', '/#/estimate');
+  await waitFor(() => subjectCells()[0].getAttribute('data-petedu-average') === '3,00', 'Show averages after hash-route navigation');
+  check(true, 'Handle SPA navigation away and return to grade page');
+  check(openedHomework === 2, 'Grade calculations do not start homework synchronization');
+
+  const result = document.createElement('pre');
+  result.id = 'test-result';
+  result.textContent = JSON.stringify({passed: checks});
+  document.body.append(result);
+})().catch(error => {
+  const result = document.createElement('pre');
+  result.id = 'test-result';
+  result.textContent = JSON.stringify({error: error.stack});
+  document.body.append(result);
+});`;
+const server = createServer((req, res) => {
+  res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  const frame = req.url === '/frame';
+  const script = code => '<script>' + code + '</script>';
+  res.end('<!doctype html><html><head><style>' + styles + '</style></head><body>' + (frame ? '<list-events><div style="width:200px;height:100px">Урок</div></list-events>' : '') +
+    script(setup) + scripts.map(script).join('') +
+    script('window.homeworkDiaryForTest = homeworkDiary;') + (frame ? '' : script(suite)) + '</body></html>');
+});
+await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+const profile = mkdtempSync(join(tmpdir(), 'petedu-chrome-'));
+let browser;
+let connection;
+let browserConnection;
+function connect(url) {
+  return new Promise((resolve, reject) => {
+    const socket = new WebSocket(url);
+    socket.addEventListener('open', () => resolve(socket), {once:true});
+    socket.addEventListener('error', reject, {once:true});
+  });
+}
+let nextId = 0;
+function rpc(socket, method, params = {}) {
+  return new Promise((resolve, reject) => {
+    const id = ++nextId;
+    const timeout = setTimeout(() => { socket.removeEventListener('message', listener); reject(new Error('CDP timeout: ' + method)); }, 10000);
+    function listener(event) {
+      const response = JSON.parse(event.data);
+      if (response.id !== id) return;
+      clearTimeout(timeout);
+      socket.removeEventListener('message', listener);
+      if (response.error) reject(new Error(JSON.stringify(response.error)));
+      else resolve(response.result);
+    }
+    socket.addEventListener('message', listener);
+    socket.send(JSON.stringify({id, method, params}));
+  });
+}
+try {
+  const executable = process.env.CHROME_BIN || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+  browser = spawn(executable, [
+    '--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
+    '--disable-background-timer-throttling', '--disable-renderer-backgrounding',
+    '--user-data-dir=' + profile, '--remote-debugging-port=0', 'about:blank'
+  ], {stdio:['ignore','ignore','pipe']});
+  const address = await new Promise((resolve, reject) => {
+    let output = '';
+    const timeout = setTimeout(() => reject(new Error('Chrome did not start')), 15000);
+    browser.once('error', error => {clearTimeout(timeout); reject(error);});
+    browser.stderr.on('data', chunk => {
+      output += chunk;
+      const match = output.match(/DevTools listening on (ws:\/\/[^\s]+)/);
+      if (match) {clearTimeout(timeout); resolve(match[1]);}
+    });
+  });
+  browserConnection = await connect(address);
+  const {targetId} = await rpc(browserConnection, 'Target.createTarget', {
+    url:'http://127.0.0.1:' + server.address().port + '/schedule'
+  });
+  const targets = await (await fetch('http://' + new URL(address).host + '/json/list')).json();
+  connection = await connect(targets.find(target => target.id === targetId).webSocketDebuggerUrl);
+  let result;
+  for (let attempt = 0; attempt < 300; attempt++) {
+    const response = await rpc(connection, 'Runtime.evaluate', {
+      expression: 'document.getElementById("test-result")?.textContent', returnByValue:true
+    });
+    result = response.result.value;
+    if (result) break;
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  if (!result) throw new Error('Browser did not finish the checks');
+  const parsed = JSON.parse(result);
+  if (parsed.error) throw new Error(parsed.error);
+  console.log(JSON.stringify(parsed));
+} finally {
+  connection?.close();
+  browserConnection?.close();
+  if (browser && browser.exitCode === null) {
+    const ended = new Promise(resolve => browser.once('exit', resolve));
+    browser.kill();
+    await ended;
+  }
+  server.close();
+  rmSync(profile, {recursive:true, force:true, maxRetries:5, retryDelay:200});
+}

@@ -1,0 +1,23 @@
+Test instructions for Chrome Web Store reviewers
+
+This extension augments the Russian school diary at https://dnevnik2.petersburgedu.ru. It is an independent helper; it does not provide a login or bypass portal authentication.
+
+The complete workflow requires an authorized diary account with access to a learner, a schedule with homework, and numerical marks. If a dedicated test account is available, enter its credentials only in the private Test instructions fields in the Developer Dashboard. Do not place passwords or real learner records in this repository, public screenshots, or the listing.
+
+HOMEWORK
+1. Sign in to the diary normally and select a learner.
+2. Open https://dnevnik2.petersburgedu.ru/schedule.
+3. Click «Домашние задания» at bottom right. This opens a saved local list and does not start importing.
+4. Click «Обновить неделю» to import the displayed week. The portal's homework dialogs may open and close during the import. Do not change learner or week during this step.
+5. Mark an item complete. It moves to «Сделано». Import again: the completion status remains.
+6. Switch learner in the portal: a separate local list is shown, with no automatic import.
+
+AVERAGES
+1. Open https://dnevnik2.petersburgedu.ru/estimate and choose a period.
+2. A two-decimal mean appears next to each subject. Each numerical daily mark is counted once. Letters, exclamation marks, dots, final marks and attendance totals are excluded.
+3. Change period or learner: the mean updates from the rendered table. A dash indicates that no numerical marks are available.
+
+PERMISSIONS AND DATA
+Only storage and the single diary origin are used. The storage area is chrome.storage.local. The extension has no analytics, own server or remote code. Portal requests still occur when its homework dialogs or attachment links are opened.
+
+Screenshots in store/screenshots use demonstration data and render the packaged extension code on a representative local fixture. They are not a replacement for an authorized portal account. A dedicated review account, if one can be provided, will help the reviewers verify the live portal workflow; its availability has not been established by this preparation.

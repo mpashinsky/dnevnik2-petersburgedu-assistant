@@ -1,0 +1,18 @@
+{
+  "manifest_version": 3,
+  "name": "Домашние задания · Дневник СПб",
+  "version": "0.2.0",
+  "description": "Локальные списки домашних заданий для каждого ученика со сроками из расписания.",
+  "minimum_chrome_version": "119",
+  "permissions": ["storage"],
+  "background": { "service_worker": "background.js" },
+  "content_scripts": [
+    {
+      "matches": ["https://dnevnik2.petersburgedu.ru/*"],
+      "all_frames": true,
+      "match_origin_as_fallback": true,
+      "run_at": "document_idle",
+      "js": ["diary.js", "checklist.js"]
+    }
+  ]
+}

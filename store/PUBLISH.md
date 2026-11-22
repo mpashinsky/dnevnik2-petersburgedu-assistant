@@ -1,0 +1,45 @@
+# Публикация в Chrome Web Store
+
+Пакет подготовлен локально; в Chrome Web Store он ещё не загружен и на проверку не отправлен.
+
+Контакт: mpashinsky@gmail.com. Аккаунт разработчика уже зарегистрирован — по подтверждению владельца.
+
+## Материалы
+
+- `dist/petersburgedu-homework-0.3.3.zip`: пакет расширения; manifest.json лежит в корне ZIP.
+- `petersburgedu-homework/icons/icon-128.png`: иконка магазина 128×128.
+- `store/screenshots/01-homework.png` и `02-averages.png`: снимки 1280×800 с демонстрационными данными.
+- `store/promo-440x280.png`: дополнительный рекламный блок.
+- `store/listing-ru.txt`: название, описание и контакт.
+- `store/privacy-practices.txt`: назначение, обоснование разрешений, обработка данных.
+- `store/review-instructions.txt`: инструкция для проверяющих.
+- `docs/privacy-policy.html`: политика для публикации по общедоступному HTTPS-адресу.
+
+## Порядок
+
+1. Разместить политику и проверить её адрес без входа в аккаунт. Для GitHub Pages подходит `docs/privacy-policy.html`, если Pages публикует папку `/docs` выбранной ветки. Фактический URL зависит от репозитория и настройки Pages — его пока нет.
+2. Открыть https://chrome.google.com/webstore/devconsole и выбрать нужного издателя.
+3. Нажать Add new item / Новый элемент и загрузить ZIP из `dist`.
+4. В Store listing вставить подробное описание, выбрать русский язык и подходящую образовательную категорию, загрузить иконку и скриншоты.
+5. В Privacy practices указать назначение, разрешение storage и обработку данных по подготовленному файлу. Не заявлять отсутствие обработки: имя ученика и содержимое сайта используются локально. Вставить публичный URL политики.
+6. В Test instructions вставить инструкцию; при наличии выделенного демонстрационного аккаунта указать его только в закрытом поле кабинета. Функции требуют входа в дневник; тестовый доступ пока не подготовлен.
+7. В Distribution выбрать желаемую видимость и страны. Для общей доступности используется Public. Проверить настройки в кабинете перед отправкой.
+8. Нажать Submit for review. Google проверяет расширение; загрузка ZIP сама по себе не публикует его. Можно выбрать ручную публикацию после проверки.
+
+## Повторная сборка
+
+```sh
+python3 tools/build-store-package.py
+node tools/render-store-assets.mjs
+```
+
+Проверка поведения: `node tests/extension-smoke.mjs`.
+
+## Источники требований
+
+- [Подготовка и ZIP](https://developer.chrome.com/docs/webstore/prepare)
+- [Публикация](https://developer.chrome.com/docs/webstore/publish)
+- [Изображения](https://developer.chrome.com/docs/webstore/images)
+- [Privacy practices](https://developer.chrome.com/docs/webstore/cws-dashboard-privacy)
+- [Даже локальная обработка должна быть раскрыта](https://developer.chrome.com/docs/webstore/program-policies/user-data-faq)
+- [Инструкции для проверки](https://developer.chrome.com/docs/webstore/cws-dashboard-test-instructions)
