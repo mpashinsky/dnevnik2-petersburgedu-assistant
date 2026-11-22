@@ -1,2 +1,23 @@
-.publish/
+# JetBrains IDE configuration and module files
+.idea/
+*.iml
+
+# Operating system metadata
 .DS_Store
+
+# Local publication checkouts
+/.publish/
+
+# Rebuildable release and Chrome Web Store graphics
+/dist/
+/store/screenshots/
+/store/promo-440x280.png
+
+# Original extension snapshot and duplicate policy draft
+/docs/petersburgedu-homework/
+/store/PRIVACY.md
+
+# Interpreter caches and local dependencies
+__pycache__/
+*.py[cod]
+node_modules/
