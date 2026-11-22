@@ -13,11 +13,12 @@
 - `store/listing-ru.txt`: название, описание и контакт.
 - `store/privacy-practices.txt`: назначение, обоснование разрешений, обработка данных.
 - `store/review-instructions.txt`: инструкция для проверяющих.
-- `docs/privacy-policy.html`: политика для публикации по общедоступному HTTPS-адресу.
+- `PRIVACY.md`: читаемая политика конфиденциальности в публичном репозитории.
+- `docs/privacy-policy.html`: HTML-версия политики для отдельного хостинга.
 
 ## Порядок
 
-1. Разместить политику и проверить её адрес без входа в аккаунт. Для GitHub Pages подходит `docs/privacy-policy.html`, если Pages публикует папку `/docs` выбранной ветки. Фактический URL зависит от репозитория и настройки Pages — его пока нет.
+1. После push проверить политику без входа в аккаунт: https://github.com/mpashinsky/dnevnik2-petersburgedu-assistant/blob/main/PRIVACY.md. Этот адрес можно указать в кабинете. GitHub Pages для читаемой Markdown-страницы не требуется.
 2. Открыть https://chrome.google.com/webstore/devconsole и выбрать нужного издателя.
 3. Нажать Add new item / Новый элемент и загрузить ZIP из `dist`.
 4. В Store listing вставить подробное описание, выбрать русский язык и подходящую образовательную категорию, загрузить иконку и скриншоты.
