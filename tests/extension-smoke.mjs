@@ -17,9 +17,12 @@ const setup = `
 const storedForTest = {};
 const storageListeners = new Set();
 let backgroundListener;
+window.popupRequestForTest = message => new Promise(resolve =>
+  backgroundListener(message, {id:'test-extension', url:chrome.runtime.getURL('popup.html')}, resolve));
 window.chrome = {
   runtime: {
     id: 'test-extension',
+    getURL(path) { return 'chrome-extension://test-extension/' + path; },
     onMessage: { addListener(fn) { backgroundListener = fn; } },
     sendMessage(message) {
       return new Promise(resolve => backgroundListener(message, {id:'test-extension', tab:{id:1}}, resolve));
@@ -28,7 +31,10 @@ window.chrome = {
   storage: {
     onChanged: { addListener(fn) { storageListeners.add(fn); }, removeListener(fn) { storageListeners.delete(fn); } },
     local: {
-      async get(keys) { return Object.fromEntries((Array.isArray(keys) ? keys : [keys]).map(key => [key, storedForTest[key]])); },
+      async get(keys) {
+        if (keys === null) return {...storedForTest};
+        return Object.fromEntries((Array.isArray(keys) ? keys : [keys]).map(key => [key, storedForTest[key]]));
+      },
       async set(values) {
         const changes = {};
         for (const [key, newValue] of Object.entries(values)) {
@@ -412,6 +418,107 @@ const suite = `
   check(true, 'Handle SPA navigation away and return to grade page');
   check(openedHomework === 2, 'Grade calculations do not start homework synchronization');
 
+  history.pushState({}, '', '/profile');
+  checkViewForTest();
+  const offlineHash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('ученик офлайн'));
+  const offlineKey = 'homework:' + Array.from(new Uint8Array(offlineHash), byte => byte.toString(16).padStart(2, '0')).join('');
+  const claimedKey = 'homework:' + 'f'.repeat(64);
+  const offlineTasks = [
+    {id:'offline-russian', subject:'Русский язык', dueDate:'2026-12-10', done:false,
+      description:'Упражнение 42\\nПовторить правило', attachments:[
+        {name:'Правило.pdf', url:'https://example.com/rule.pdf'}, {name:'Листок.pdf', url:''}
+      ]},
+    {id:'offline-math', subject:'Математика', dueDate:'2026-12-11', done:true,
+      description:'Решить задачу 123', attachments:[]}
+  ];
+  await chrome.storage.local.set({
+    [offlineKey]: offlineTasks,
+    [claimedKey]: offlineTasks,
+    ['legacy-owner:' + claimedKey]: offlineKey
+  });
+  let popup;
+  async function openPopup() {
+    popup = document.createElement('iframe');
+    popup.style.cssText = 'width:420px;height:600px;border:0;display:block';
+    const loaded = new Promise(resolve => popup.onload = resolve);
+    popup.src = '/popup.html';
+    document.body.append(popup);
+    await loaded;
+    await waitFor(() => popup.contentDocument.getElementById('tasks').getAttribute('aria-busy') === 'false',
+      'Load popup');
+    return popup.contentDocument;
+  }
+  let popupDoc = await openPopup();
+  const selection = () => popupDoc.getElementById('learner');
+  check([...selection().options].some(option => option.textContent === 'Тестовый Ученик'),
+    'Popup lists names registered by the diary');
+  check([...selection().options].some(option => option.value === offlineKey && option.textContent.startsWith('Сохранённый ученик ')) &&
+    ![...selection().options].some(option => option.value === claimedKey),
+    'Popup discovers old unnamed lists and excludes migrated copies');
+  selection().value = offlineKey;
+  selection().dispatchEvent(new Event('change'));
+  await waitFor(() => !selection().disabled && popupDoc.querySelectorAll('.task').length === 1,
+    'Select old saved learner');
+  check(!homeworkDiary.onSchedule() && popupDoc.querySelector('.description').textContent === offlineTasks[0].description &&
+    popupDoc.querySelector('.files a').href === 'https://example.com/rule.pdf',
+    'Popup reads saved homework and attachments without the diary page');
+  popupDoc.getElementById('copy').click();
+  const todoCopy = 'К 10.12.2026\\n☐ Русский язык — Упражнение 42\\n  Повторить правило\\n  Правило.pdf — https://example.com/rule.pdf\\n  Листок.pdf';
+  await waitFor(() => popup.contentWindow.copiedForTest === todoCopy, 'Copy visible homework with multiline description and attachments');
+  popupDoc.querySelector('[data-filter="done"]').click();
+  check(popupDoc.querySelectorAll('.task').length === 1 && popupDoc.querySelector('input').checked,
+    'Done filter shows completed tasks');
+  popupDoc.querySelector('[data-filter="all"]').click();
+  popupDoc.getElementById('copy').click();
+  await waitFor(() => popup.contentWindow.copiedForTest === todoCopy + '\\n\\nК 11.12.2026\\n☑ Математика — Решить задачу 123',
+    'Copy all filter with date groups and both checkbox symbols');
+  check(popupDoc.getElementById('status').textContent === 'Скопировано', 'Copy reports success');
+  popup.contentWindow.copyFailsForTest = true;
+  popupDoc.getElementById('copy').click();
+  await waitFor(() => popupDoc.getElementById('status').classList.contains('error'), 'Show clipboard error');
+  popup.contentWindow.copyFailsForTest = false;
+  popupDoc.querySelector('input').click();
+  await waitFor(() => !selection().disabled && storedForTest[offlineKey][0].done === true,
+    'Popup saves completion through background without sender.tab');
+  popup.remove();
+  popupDoc = await openPopup();
+  check(selection().value === offlineKey && popupDoc.querySelectorAll('.task').length === 0 &&
+    popupDoc.getElementById('copy').disabled, 'Reopening popup remembers learner, defaults to todo, and disables empty copy');
+  popupDoc.querySelector('[data-filter="all"]').click();
+  check(popupDoc.querySelectorAll('input:checked').length === 2, 'Completion survives popup reopening');
+  check(popupDoc.querySelector('footer a').href === 'https://dnevnik2.petersburgedu.ru/schedule' &&
+    popupDoc.querySelector('footer a').target === '_blank', 'Popup links to diary for new homework');
+
+  learnerName.textContent = 'Ученик Офлайн';
+  document.body.append(fixture);
+  history.pushState({}, '', '/schedule');
+  checkViewForTest();
+  panel().shadowRoot.querySelector('.launch').click();
+  await waitFor(() => panel().shadowRoot.querySelector('.done').textContent.includes('2') &&
+    selection().selectedOptions[0].textContent === 'Ученик Офлайн', 'Register real name for existing unnamed list');
+  panel().shadowRoot.querySelector('.done').click();
+  check(panel().shadowRoot.querySelectorAll('.task').length === 2, 'Site panel sees tasks marked in popup');
+  panel().shadowRoot.querySelector('input').click();
+  await waitFor(() => !selection().disabled && popupDoc.querySelectorAll('input:checked').length === 1,
+    'Site completion changes update open popup');
+  popupDoc.querySelector('input').click();
+  await waitFor(() => panel().shadowRoot.querySelector('.done').textContent.includes('2') &&
+    !selection().disabled, 'Popup completion changes update open site panel');
+  selection().value = [...selection().options].find(option => option.textContent === 'Другой Ученик').value;
+  selection().dispatchEvent(new Event('change'));
+  await waitFor(() => !selection().disabled && popupDoc.getElementById('copy').disabled, 'Switch to empty learner');
+  check(popupDoc.querySelectorAll('.task').length === 0 && storedForTest[offlineKey].every(task => task.done),
+    'Learner selection keeps saved lists separate');
+  check(backgroundListener({type:'learners'}, {id:'test-extension', url:'https://example.com'}, () => {}) !== true,
+    'Reject messages from untrusted pages without a tab');
+  check(backgroundListener({type:'import', key:offlineKey, tasks:[]},
+    {id:'test-extension', url:chrome.runtime.getURL('popup.html')}, () => {}) !== true,
+    'Popup cannot import diary tasks');
+  popup.remove();
+  fixture.remove();
+  history.pushState({}, '', '/profile');
+  checkViewForTest();
+
   const result = document.createElement('pre');
   result.id = 'test-result';
   result.textContent = JSON.stringify({passed: checks});
@@ -423,6 +530,24 @@ const suite = `
   document.body.append(result);
 });`;
 const server = createServer((req, res) => {
+  if (req.url === '/popup.js' || req.url === '/popup.css') {
+    res.setHeader('Content-Type', req.url.endsWith('.js') ? 'text/javascript; charset=utf-8' : 'text/css; charset=utf-8');
+    res.end(readFileSync(new URL(req.url.slice(1), root)));
+    return;
+  }
+  if (req.url === '/popup.html') {
+    const mock = '<script>' +
+      'window.chrome = {runtime:{sendMessage:message => parent.popupRequestForTest(message)},storage:parent.chrome.storage};' +
+      'window.copiedForTest = "";' +
+      'Object.defineProperty(navigator, "clipboard", {value:{async writeText(text) {' +
+      'if (window.copyFailsForTest) throw new Error("Clipboard unavailable");' +
+      'window.copiedForTest = text;}}});' +
+      '</script>';
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.end(readFileSync(new URL('popup.html', root), 'utf8').replace('<script src="popup.js" defer></script>',
+      mock + '<script src="popup.js" defer></script>'));
+    return;
+  }
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
   const frame = req.url === '/frame';
   const script = code => '<script>' + code + '</script>';

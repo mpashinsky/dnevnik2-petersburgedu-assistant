@@ -189,12 +189,12 @@
       return `homework:${Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('')}`;
     }
 
-    async function loadSaved(owner, legacyName) {
+    async function loadSaved(owner, legacyName, name) {
       try {
         const key = await keyFor(owner.identity);
         const legacyKey = legacyName && legacyName !== owner.identity ? await keyFor(legacyName) : undefined;
         if (owner !== scope) return;
-        const saved = await request('list', key, { legacyKey });
+        const saved = await request('list', key, { legacyKey, name });
         if (owner !== scope) return;
         owner.key = key;
         tasks = saved;
@@ -222,7 +222,7 @@
       refresh.disabled = !scope || importing;
       announce(scope ? 'Открываю сохранённый список…' : 'Выберите ученика в дневнике.');
       render();
-      if (scope) scope.ready = loadSaved(scope, learner.legacyName);
+      if (scope) scope.ready = loadSaved(scope, learner.legacyName, learner.name);
       return scope;
     }
 

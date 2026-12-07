@@ -1,0 +1,217 @@
+'use strict';
+
+(() => {
+  const learner = document.getElementById('learner');
+  const list = document.getElementById('tasks');
+  const empty = document.getElementById('empty');
+  const status = document.getElementById('status');
+  const copy = document.getElementById('copy');
+  const filters = [...document.querySelectorAll('[data-filter]')];
+  let selectedKey = '';
+  let tasks = [];
+  let filter = 'todo';
+  let loading = true;
+  let saving = false;
+  let generation = 0;
+
+  async function request(type, data = {}) {
+    const response = await chrome.runtime.sendMessage({ type, ...data });
+    if (!response || response.error) {
+      throw new Error(response?.error || 'Не удалось открыть список. Откройте окно расширения ещё раз.');
+    }
+    return response;
+  }
+
+  function announce(message, error = false) {
+    status.textContent = message;
+    status.hidden = !message;
+    status.classList.toggle('error', error);
+  }
+
+  function visibleTasks() {
+    return tasks.filter(task => filter === 'all' || task.done === (filter === 'done'))
+      .sort((a, b) => a.dueDate.localeCompare(b.dueDate) || a.subject.localeCompare(b.subject, 'ru'));
+  }
+
+  function dateLabel(date) {
+    return 'К ' + date.split('-').reverse().join('.');
+  }
+
+  function attachmentUrl(attachment) {
+    try {
+      const url = new URL(attachment.url);
+      return url.protocol === 'https:' && !url.username && !url.password ? url.href : '';
+    } catch {
+      return '';
+    }
+  }
+
+  function taskElement(task, index) {
+    const item = document.createElement('li');
+    item.className = 'task';
+    const label = document.createElement('label');
+    const input = document.createElement('input');
+    input.type = 'checkbox';
+    input.checked = task.done;
+    input.disabled = loading || saving;
+    input.addEventListener('change', () => mark(task, index, input.checked));
+    const heading = document.createElement('span');
+    heading.className = 'task-head';
+    const subject = document.createElement('span');
+    subject.className = 'subject';
+    subject.textContent = task.subject;
+    const date = document.createElement('time');
+    date.dateTime = task.dueDate;
+    date.textContent = dateLabel(task.dueDate);
+    heading.append(subject, date);
+    label.append(input, heading);
+    item.append(label);
+    if (task.description) {
+      const description = document.createElement('p');
+      description.className = 'description';
+      description.textContent = task.description;
+      item.append(description);
+    }
+    if (task.attachments?.length) {
+      const files = document.createElement('ul');
+      files.className = 'files';
+      for (const attachment of task.attachments) {
+        const file = document.createElement('li');
+        const url = attachmentUrl(attachment);
+        if (url) {
+          const link = document.createElement('a');
+          link.href = url;
+          link.target = '_blank';
+          link.rel = 'noopener noreferrer';
+          link.textContent = attachment.name;
+          file.append(link);
+        } else {
+          file.textContent = attachment.name;
+        }
+        files.append(file);
+      }
+      item.append(files);
+    }
+    return item;
+  }
+
+  function render(focusIndex = null) {
+    const completed = tasks.filter(task => task.done).length;
+    const counts = { todo: tasks.length - completed, done: completed, all: tasks.length };
+    const titles = { todo: 'К выполнению', done: 'Сделано', all: 'Все' };
+    for (const button of filters) {
+      button.textContent = titles[button.dataset.filter] + ' · ' + counts[button.dataset.filter];
+      button.setAttribute('aria-pressed', String(filter === button.dataset.filter));
+    }
+    const visible = visibleTasks();
+    list.replaceChildren(...visible.map(taskElement));
+    list.setAttribute('aria-busy', String(loading));
+    learner.disabled = loading || saving || !learner.options.length;
+    copy.disabled = loading || saving || !visible.length;
+    empty.hidden = visible.length > 0;
+    if (loading) empty.textContent = 'Открываю сохранённый список…';
+    else if (!tasks.length) empty.textContent = 'Заданий пока нет. Откройте дневник и нажмите «Обновить неделю».';
+    else empty.textContent = filter === 'done' ? 'Выполненных заданий пока нет.' : 'Нет заданий к выполнению.';
+    if (focusIndex !== null) {
+      const inputs = list.querySelectorAll('input');
+      (inputs[Math.min(focusIndex, inputs.length - 1)] || filters.find(button => button.dataset.filter === filter)).focus();
+    }
+  }
+
+  async function load(preferredKey = selectedKey) {
+    const current = ++generation;
+    loading = true;
+    render();
+    try {
+      const response = await request('learners');
+      if (current !== generation) return;
+      const profiles = response.learners;
+      const next = profiles.find(profile => profile.key === preferredKey) ||
+        profiles.find(profile => profile.key === response.selectedKey) || profiles[0];
+      learner.replaceChildren(...profiles.map(profile => new Option(profile.name, profile.key)));
+      selectedKey = next?.key || '';
+      learner.value = selectedKey;
+      tasks = [];
+      render();
+      if (selectedKey) {
+        const saved = await request('list', { key: selectedKey });
+        if (current !== generation) return;
+        tasks = saved.tasks;
+      }
+    } catch (error) {
+      if (current !== generation) return;
+      tasks = [];
+      announce(error.message, true);
+    } finally {
+      if (current === generation) {
+        loading = false;
+        render();
+      }
+    }
+  }
+
+  async function mark(task, index, done) {
+    const owner = selectedKey;
+    saving = true;
+    announce('');
+    render();
+    try {
+      await request('mark', { key: owner, id: task.id, done });
+      await load(owner);
+    } catch (error) {
+      announce(error.message, true);
+    } finally {
+      saving = false;
+      render(index);
+    }
+  }
+
+  function copyText() {
+    const lines = [];
+    let date = '';
+    for (const task of visibleTasks()) {
+      if (date !== task.dueDate) {
+        if (lines.length) lines.push('');
+        lines.push(dateLabel(task.dueDate));
+        date = task.dueDate;
+      }
+      const description = (task.description || '').replace(/\r\n?/g, '\n').split('\n');
+      let firstLine = (task.done ? '☑ ' : '☐ ') + task.subject;
+      if (description[0]) firstLine += ' — ' + description[0];
+      lines.push(firstLine, ...description.slice(1).map(line => '  ' + line));
+      for (const attachment of task.attachments ?? []) {
+        const url = attachmentUrl(attachment);
+        lines.push('  ' + attachment.name + (url ? ' — ' + url : ''));
+      }
+    }
+    return lines.join('\n');
+  }
+
+  learner.addEventListener('change', () => {
+    announce('');
+    load(learner.value);
+  });
+  for (const button of filters) {
+    button.addEventListener('click', () => {
+      filter = button.dataset.filter;
+      announce('');
+      render();
+    });
+  }
+  copy.addEventListener('click', async () => {
+    const owner = selectedKey;
+    try {
+      await navigator.clipboard.writeText(copyText());
+      if (owner === selectedKey) announce('Скопировано');
+    } catch {
+      if (owner === selectedKey) announce('Не удалось скопировать список. Повторите нажатие «Скопировать список».', true);
+    }
+  });
+  const syncStorage = (changes, area) => {
+    if (area === 'local' && Object.keys(changes).some(key =>
+      key === 'homework:learners' || /^homework:[a-f0-9]{64}$/.test(key) || key.startsWith('legacy-owner:'))) load();
+  };
+  chrome.storage.onChanged.addListener(syncStorage);
+  window.addEventListener('pagehide', () => chrome.storage.onChanged.removeListener(syncStorage));
+  load();
+})();

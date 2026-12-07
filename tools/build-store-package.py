@@ -35,6 +35,7 @@ assert manifest["permissions"] == ["storage"]
 assert len(manifest["description"]) <= 132
 assert manifest["content_scripts"][0]["matches"] == ["https://dnevnik2.petersburgedu.ru/*"]
 files = {"manifest.json", "README.txt", manifest["background"]["service_worker"]}
+files.update({manifest["action"]["default_popup"], "popup.js", "popup.css"})
 for content_script in manifest["content_scripts"]:
     files.update(content_script.get("js", []))
     files.update(content_script.get("css", []))

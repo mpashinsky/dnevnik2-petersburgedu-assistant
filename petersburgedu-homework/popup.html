@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Домашние задания</title>
+  <link rel="stylesheet" href="popup.css">
+  <script src="popup.js" defer></script>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>Домашние задания</h1>
+      <label class="learner-label" for="learner">Ученик</label>
+      <select id="learner" disabled aria-label="Ученик"></select>
+    </header>
+    <div class="filters" role="group" aria-label="Статус заданий">
+      <button type="button" data-filter="todo" aria-pressed="true">К выполнению</button>
+      <button type="button" data-filter="done" aria-pressed="false">Сделано</button>
+      <button type="button" data-filter="all" aria-pressed="false">Все</button>
+    </div>
+    <p id="status" role="status" hidden></p>
+    <ul id="tasks" aria-label="Список заданий" aria-busy="true"></ul>
+    <p id="empty">Открываю сохранённый список…</p>
+    <footer>
+      <button id="copy" type="button" disabled>Скопировать список</button>
+      <a href="https://dnevnik2.petersburgedu.ru/schedule" target="_blank" rel="noopener noreferrer">Открыть дневник</a>
+      <p class="hint">Новые задания загружаются по кнопке «Обновить неделю» в дневнике.</p>
+    </footer>
+  </main>
+</body>
+</html>
