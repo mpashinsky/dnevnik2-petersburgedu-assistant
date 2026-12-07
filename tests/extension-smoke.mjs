@@ -212,6 +212,115 @@ const suite = `
   check(fromFrame?.description === 'Задание из фрейма', 'Read parent overlay after click inside iframe');
   child.remove();
 
+  fixture.remove();
+  const russianFixture = document.createElement('main');
+  russianFixture.innerHTML = '<div><div>Обучающийся</div><strong>Ученик Дублей</strong></div>' +
+    '<div style="position:absolute;left:20px;top:100px;width:180px">Понедельник<br>07.12.26</div>' +
+    '<div style="position:absolute;left:220px;top:100px;width:180px">Среда<br>09.12.26</div>' +
+    '<div style="position:absolute;left:20px;top:150px;width:180px" class="schedule-event" data-lesson-id="russian-first">' +
+      '<div>Русский язык</div><div>2 урок</div><div class="schedule-event__homework">Домашнее задание:<button><feature-icon>ДЗ</feature-icon></button></div></div>' +
+    '<div style="position:absolute;left:20px;top:230px;width:180px" class="schedule-event" data-lesson-id="russian-second">' +
+      '<div>Русский язык</div><div>3 урок</div><div class="schedule-event__homework">Домашнее задание:<button><feature-icon>ДЗ</feature-icon></button></div></div>' +
+    '<div style="position:absolute;left:220px;top:150px;width:180px" class="schedule-event">' +
+      '<div>Русский язык</div><div>1 урок</div></div>';
+  const russianDescriptions = ['Упражнение 42', 'Упражнение 42'];
+  for (const [index, icon] of [...russianFixture.querySelectorAll('feature-icon')].entries()) {
+    icon.onclick = () => {
+      const modal = document.createElement('div');
+      modal.setAttribute('role', 'dialog');
+      modal.style.cssText = 'position:fixed;left:20px;top:350px;width:300px;background:white';
+      modal.innerHTML = '<h2>Домашнее задание на следующий урок</h2><div>Описание</div><p></p><button aria-label="Закрыть">×</button>';
+      modal.querySelector('p').textContent = russianDescriptions[index];
+      modal.querySelector('button').onclick = () => modal.remove();
+      document.body.append(modal);
+    };
+  }
+  document.body.append(russianFixture);
+  await waitFor(() => panel().shadowRoot.querySelector('.learner').textContent === 'Ученик Дублей' &&
+    !panel().shadowRoot.querySelector('.empty').hidden, 'Load learner for paired Russian lessons');
+  const russianSnapshot = homeworkDiary.snapshot(homeworkDiary.schedule());
+  const russianHomework = russianSnapshot.lessons.filter(lesson => lesson.button);
+  check(russianHomework.length === 2 && russianHomework.every(lesson =>
+    homeworkDiary.dueDate(lesson, russianSnapshot.lessons) === '2026-12-09'),
+    'Both paired lessons have a deadline after their source day');
+  const russianHash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(homeworkDiary.learner().identity));
+  const russianKey = 'homework:' + Array.from(new Uint8Array(russianHash), byte => byte.toString(16).padStart(2, '0')).join('');
+  await chrome.storage.local.set({[russianKey]: russianHomework.map((lesson, index) => ({
+    id: lesson.id, subject: lesson.subject, description: russianDescriptions[index], attachments: [],
+    dueDate: index === 0 ? '2026-12-07' : '2026-12-09', done: index === 1
+  }))});
+  async function refreshRussian() {
+    panel().shadowRoot.querySelector('.refresh').click();
+    await waitFor(() => !panel().shadowRoot.querySelector('.refresh').disabled, 'Refresh paired Russian lessons');
+    check(!panel().shadowRoot.querySelector('.status').classList.contains('error'), 'Paired Russian import succeeds');
+  }
+  await refreshRussian();
+  panel().shadowRoot.querySelector('.done').click();
+  check(storedForTest[russianKey].length === 1 && storedForTest[russianKey][0].id === russianHomework[0].id &&
+    panel().shadowRoot.querySelectorAll('.task').length === 1 &&
+    panel().shadowRoot.querySelector('time').dateTime === '2026-12-09' &&
+    panel().shadowRoot.querySelector('input').checked,
+    'Refresh fixes old deadline, removes saved duplicate, and preserves completion from second copy');
+  await refreshRussian();
+  check(storedForTest[russianKey].length === 1 && panel().shadowRoot.querySelector('input').checked,
+    'Repeated paired import keeps one completed task');
+  panel().shadowRoot.querySelector('input').click();
+  await waitFor(() => panel().shadowRoot.querySelector('.todo').textContent.includes('1'), 'Unmark deduplicated task');
+  panel().shadowRoot.querySelector('.todo').click();
+  await refreshRussian();
+  check(storedForTest[russianKey].length === 1 && !panel().shadowRoot.querySelector('input').checked,
+    'Reimport does not restore completion from discarded duplicate');
+  russianDescriptions[1] = 'Упражнение 43';
+  await refreshRussian();
+  check(panel().shadowRoot.querySelectorAll('.task').length === 2 && storedForTest[russianKey].every(task =>
+    task.dueDate === '2026-12-09') && storedForTest[russianKey].some(task => task.description === 'Упражнение 43'),
+    'Changed homework from discarded source becomes a separate task with the same future deadline');
+  russianDescriptions[1] = 'Упражнение 42';
+  await refreshRussian();
+  check(storedForTest[russianKey].length === 1, 'Existing records that become identical are saved once');
+  russianDescriptions[0] = 'Упражнение 44';
+  await refreshRussian();
+  check(storedForTest[russianKey].length === 2 && storedForTest[russianKey].some(task => task.description === 'Упражнение 44'),
+    'Changed homework from retained source updates its existing record');
+  russianFixture.remove();
+
+  const yearEndLessons = [
+    {slug: 'русский язык', date: '2026-12-28', number: 1},
+    {slug: 'русский язык', date: '2026-12-31', number: 2},
+    {slug: 'русский язык', date: '2026-12-31', number: 3},
+    {slug: 'математика', date: '2027-01-01', number: 1}
+  ];
+  check(yearEndLessons.slice(1, 3).every(lesson => homeworkDiary.dueDate(lesson, yearEndLessons) === '2027-01-04'),
+    'Paired final lessons use first matching lesson next week across year boundary');
+  check(homeworkDiary.dueDate(yearEndLessons[1], yearEndLessons.slice(1, 3)) === '2027-01-07',
+    'Subject taught only on paired source day has a deadline seven days later');
+
+  const attachmentKey = 'homework:' + 'd'.repeat(64);
+  async function importAttachments(tasks) {
+    const response = await chrome.runtime.sendMessage({type: 'import', key: attachmentKey, tasks});
+    if (response.error) throw new Error(response.error);
+    return response.tasks;
+  }
+  const attachmentTask = {
+    id: 'files-first', subject: 'Русский язык', dueDate: '2026-12-09', description: 'Упражнение 42',
+    attachments: [{name: 'Правило.pdf', url: 'https://example.com/rule.pdf'}, {name: 'Задание.pdf', url: ''}]
+  };
+  const attachmentDuplicate = {...attachmentTask, id: 'files-second', subject: ' русский  язык ',
+    description: ' Упражнение   42 ', attachments: [...attachmentTask.attachments].reverse()};
+  let attachmentTasks = await importAttachments([attachmentTask, attachmentDuplicate]);
+  check(attachmentTasks.length === 1, 'Duplicate comparison ignores whitespace, subject case, and attachment order');
+  const distinctTasks = [
+    {...attachmentTask, id: 'other-text', description: 'Упражнение 43'},
+    {...attachmentTask, id: 'other-subject', subject: 'Литература'},
+    {...attachmentTask, id: 'other-deadline', dueDate: '2026-12-10'},
+    {...attachmentTask, id: 'other-file-name', attachments: [{name: 'Другое.pdf', url: 'https://example.com/rule.pdf'}, attachmentTask.attachments[1]]},
+    {...attachmentTask, id: 'other-file-url', attachments: [{name: 'Правило.pdf', url: 'https://example.com/other.pdf'}, attachmentTask.attachments[1]]}
+  ];
+  attachmentTasks = await importAttachments(distinctTasks);
+  check(attachmentTasks.length === 6, 'Different text, subject, deadline, attachment name or URL remain separate');
+  attachmentTasks = await importAttachments([attachmentTask, attachmentDuplicate, ...distinctTasks]);
+  check(attachmentTasks.length === 6 && storedForTest[attachmentKey].length === 6,
+    'Repeated import persists only unique records while keeping previously imported tasks');
 
   // Match the separate subject / daily marks / totals tables from the real DOM.
   fixture.remove();

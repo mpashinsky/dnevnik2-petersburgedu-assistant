@@ -4,6 +4,20 @@
 let pending = Promise.resolve();
 const learnerKey = /^homework:[a-f0-9]{64}$/;
 
+const clean = value => (value ?? '').replace(/\s+/gu, ' ').trim();
+
+function taskKey(task) {
+  const attachments = (task.attachments ?? [])
+    .map(({ name, url }) => JSON.stringify([clean(name), url ?? '']))
+    .sort();
+  return JSON.stringify([
+    clean(task.subject).toLocaleLowerCase('ru-RU').replaceAll('ё', 'е'),
+    task.dueDate,
+    clean(task.description),
+    attachments
+  ]);
+}
+
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
   if (sender.id !== chrome.runtime.id || !sender.tab ||
       !learnerKey.test(message?.key) ||
@@ -27,6 +41,18 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
       for (const task of message.tasks) {
         const previous = tasks.get(task.id);
         tasks.set(task.id, { ...task, done: previous?.done ?? false });
+      }
+      // Recalculate all imported records before comparing their deadlines.
+      const unique = new Map();
+      for (const task of tasks.values()) {
+        const key = taskKey(task);
+        const duplicate = unique.get(key);
+        if (duplicate) {
+          duplicate.done = duplicate.done || task.done;
+          tasks.delete(task.id);
+        } else {
+          unique.set(key, task);
+        }
       }
     } else {
       const task = tasks.get(message.id);

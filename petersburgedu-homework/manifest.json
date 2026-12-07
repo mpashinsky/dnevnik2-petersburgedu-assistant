@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Домашние задания · Дневник СПб",
-  "version": "0.3.3",
+  "version": "0.3.4",
   "description": "Локальные списки домашних заданий и средние оценки по предметам в дневнике СПб.",
   "minimum_chrome_version": "119",
   "permissions": [

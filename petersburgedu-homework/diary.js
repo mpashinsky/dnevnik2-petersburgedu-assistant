@@ -289,8 +289,7 @@ const homeworkDiary = (() => {
   function dueDate(lesson, lessons) {
     const matching = lessons.filter(candidate => candidate.date && candidate.slug === lesson.slug)
       .sort((a, b) => a.date.localeCompare(b.date) || a.number - b.number);
-    const next = matching.find(candidate => candidate.date > lesson.date ||
-      (candidate.date === lesson.date && candidate.number > lesson.number));
+    const next = matching.find(candidate => candidate.date > lesson.date);
     if (next) return next.date;
     const date = new Date(`${matching[0].date}T00:00:00Z`);
     date.setUTCDate(date.getUTCDate() + 7);
