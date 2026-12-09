@@ -8,114 +8,311 @@ import { createHash } from 'node:crypto';
 const root = new URL('../', import.meta.url);
 const extension = new URL('petersburgedu-homework/', root);
 const store = new URL('store/', root);
-mkdirSync(new URL('screenshots/', store), {recursive:true});
+mkdirSync(new URL('screenshots/', store), { recursive: true });
 const read = file => readFileSync(new URL(file, extension), 'utf8');
-const manifest = JSON.parse(read('manifest.json'));
-const code = manifest.content_scripts.flatMap(entry => entry.js).map(read);
-const styles = manifest.content_scripts.flatMap(entry => entry.css ?? []).map(read).join('\n');
-const tasks = [
-  {id:'demo-math',subject:'Математика',dueDate:'2026-11-24',description:'Решить задания № 12 и 13 на странице 28.',attachments:[],done:false},
-  {id:'demo-reading',subject:'Литература',dueDate:'2026-11-24',description:'Прочитать рассказ. Подготовить краткий пересказ.',attachments:[],done:false},
-  {id:'demo-russian',subject:'Русский язык',dueDate:'2026-11-25',description:'Упражнение 45. Выделить орфограммы.',attachments:[{name:'Задание.pdf',url:''}],done:false},
-  {id:'demo-history',subject:'История',dueDate:'2026-11-23',description:'Повторить определения.',attachments:[],done:true},
-  {id:'demo-biology',subject:'Биология',dueDate:'2026-11-23',description:'Заполнить таблицу в тетради.',attachments:[],done:true}
-];
 const key = 'homework:' + createHash('sha256').update('learner:demo').digest('hex');
-const setup = `
-const saved = ${JSON.stringify({[key]:tasks})};
-const listeners = new Set();
-let handler;
-window.chrome = {
-  runtime: {id:'store-preview', onMessage:{addListener(fn){handler=fn;}},
-    sendMessage(message){return new Promise(resolve=>handler(message,{id:'store-preview',tab:{id:1}},resolve));}},
-  storage:{onChanged:{addListener(fn){listeners.add(fn);},removeListener(fn){listeners.delete(fn);}},
-    local:{async get(keys){return Object.fromEntries((Array.isArray(keys)?keys:[keys]).map(key=>[key,saved[key]]));},
-      async set(values){const changes={};for(const [key,newValue] of Object.entries(values)){changes[key]={oldValue:saved[key],newValue};saved[key]=newValue;}for(const fn of listeners)fn(changes,'local');}}}
+const tasks = [
+  { id: 'demo-russian', subject: 'Русский язык', dueDate: '2026-12-11',
+    description: 'Упражнение 45. Выделить орфограммы.', attachments: [{ name: 'Задание.pdf', url: '' }], done: false },
+  { id: 'demo-math', subject: 'Математика', dueDate: '2026-12-10',
+    description: 'Решить задания № 12 и 13.', attachments: [], done: true },
+  { id: 'demo-history', subject: 'История', dueDate: '2026-12-09',
+    description: 'Повторить определения.', attachments: [], done: true, deleted: true }
+];
+const saved = {
+  [key]: tasks,
+  'homework:learners': { [key]: 'Иванов Алексей Сергеевич' },
+  'homework:selection': key
 };
-` + read('background.js');
-const baseCSS = `
-*{box-sizing:border-box} body{margin:0;background:#f0f3f5;color:#23333c;font:15px/1.45 system-ui,sans-serif}
-header{height:78px;background:#fff;display:flex;align-items:center;justify-content:space-between;padding:0 38px;border-bottom:1px solid #e0e6e9}
-.brand{display:flex;align-items:center;gap:10px;font-size:21px;font-weight:700}.brand img{width:50px;height:50px}
-.demo{font-size:12px;background:#edf4f1;color:#345f51;padding:7px 11px;border-radius:7px}nav{display:flex;gap:30px;color:#4e616b;font-size:15px}.active{color:#12584e;font-weight:700}
-main{margin:25px 36px}.studentbar{display:flex;align-items:center;gap:65px;background:#fff;padding:16px 22px;border:1px solid #e0e6e9;border-radius:9px;margin-bottom:22px}.selector span{display:block;font-size:12px;color:#75848c;margin-bottom:2px}.selector strong{font-size:15px}
-section.card{background:white;padding:23px;border:1px solid #e0e6e9;border-radius:9px}h1{margin:0 0 4px;font-size:27px;line-height:1.25}.period{display:flex;align-items:center;justify-content:space-between;margin:20px 0 23px;color:#52656f}.period strong{color:#273d46}.caption{color:#5e717b;font-size:13px;margin:16px 0}
-.schedule{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:9px}.day-header{font-weight:650;text-align:center;margin:0 0 10px}.day-header small{display:block;font-weight:400;color:#75848c}.schedule-event{height:125px;background:#f5f8f8;border:1px solid #e4ebeb;border-radius:6px;padding:12px;margin-bottom:9px;overflow:hidden;font-size:13px}.schedule-event__subject{color:#4759da;font-weight:650;margin-bottom:6px}.lesson-number{float:right;color:#53676e;font-size:11px}.topic{color:#546970;margin-bottom:10px}.schedule-event__homework{font-size:11px;color:#6c7b81;display:flex;justify-content:space-between;align-items:center}.schedule-event__icon-button{border:0;color:#4759da;background:none;font-size:16px}
-.date-grid{display:grid;grid-template-columns:220px minmax(0,1fr)120px;overflow:hidden;margin:0 -7px}.date-grid__container{overflow:hidden}.date-grid__table{table-layout:fixed;width:100%;border-collapse:collapse}.date-grid__table th{height:44px;color:#75848c;font-weight:400;font-size:12px;border:1px solid #edf0f3;padding:7px}.date-grid__table td{height:57px;border:1px solid #edf0f3;padding:12px;text-align:center;font-size:16px}.date-grid__container_position_left{position:relative;z-index:2;box-shadow:3px 0 7px #1a334311}.date-grid__container_position_left th{height:88px;text-align:left}.date-grid__container_position_right th{height:88px}.date-grid__cell_type_row-name{width:220px;max-width:220px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;text-align:left!important;color:#4759da;font-weight:650}.estimate-cell{display:flex;align-items:center;justify-content:center;gap:5px}.estimate_view_danger{color:#ef3541}.estimate_view_severe-warning{color:#ee7604}.estimate_view_warning{color:#e4b332}.estimate_view_success{color:#22a447}.estimate_view_default{color:#273b43}
-`;
-function chromeHeader(tab) {
-  return `<header><div class="brand"><img src="/icon.svg" alt="">Дневник СПб</div><nav><span class="${tab==='schedule'?'active':''}">Уроки</span><span class="${tab==='estimate'?'active':''}">Отметки</span></nav><div class="demo">Демонстрационные данные</div></header><main><div class="studentbar"><div class="selector"><span>Организация</span><strong>Демонстрационная школа</strong></div><div class="selector"><span>Класс</span><strong>5 А</strong></div><div class="selector" data-learner-id="demo"><span>Обучающийся</span><strong>Ученик (демо)</strong></div></div>`;
+// Use the production popup and background with local demonstration data.
+const setup = [
+  'const listeners = new Set();',
+  'let handler;',
+  'window.chrome = {',
+  '  runtime: {',
+  '    id: "store-preview",',
+  '    getURL(path) { return "chrome-extension://store-preview/" + path; },',
+  '    onMessage: { addListener(fn) { handler = fn; } },',
+  '    sendMessage(message) {',
+  '      return new Promise(resolve => handler(message,',
+  '        {id:"store-preview", url:chrome.runtime.getURL("popup.html")}, resolve));',
+  '    }',
+  '  },',
+  '  storage: {',
+  '    onChanged: { addListener(fn) { listeners.add(fn); }, removeListener(fn) { listeners.delete(fn); } },',
+  '    local: {',
+  '      async get(keys) {',
+  '        if (keys === null) return structuredClone(saved);',
+  '        return structuredClone(Object.fromEntries((Array.isArray(keys) ? keys : [keys]).map(key => [key, saved[key]])));',
+  '      },',
+  '      async set(values) {',
+  '        const changes = {};',
+  '        for (const [key, value] of Object.entries(values)) {',
+  '          changes[key] = {oldValue:saved[key], newValue:structuredClone(value)};',
+  '          saved[key] = structuredClone(value);',
+  '        }',
+  '        for (const fn of listeners) fn(changes, "local");',
+  '      }',
+  '    }',
+  '  }',
+  '};',
+  'Object.defineProperty(navigator, "clipboard", {value:{async writeText(text) { window.copiedText = text; }}});',
+  read('background.js')
+].join('\n');
+
+const previewCss = [
+  '* { box-sizing: border-box; }',
+  'body { margin: 0; width: 640px; height: 400px; overflow: hidden; color: #19313a; background: #eaf3ef; font: 14px/1.45 system-ui, sans-serif; }',
+  '.preview { display: grid; grid-template-columns: 220px 420px; height: 400px; }',
+  'aside { padding: 22px 18px; display: flex; flex-direction: column; }',
+  '.brand { display: flex; align-items: center; gap: 8px; margin-bottom: 30px; font-size: 15px; font-weight: 650; }',
+  '.brand img { width: 30px; height: 30px; }',
+  'aside h1 { margin: 0 0 18px; font-size: 27px; line-height: 1.15; letter-spacing: -.5px; }',
+  'aside p { margin: 0; font-size: 15px; color: #405d56; }',
+  '.demo { margin-top: auto; font-size: 11px; color: #536e65; }',
+  '.popup-frame { display: block; width: 420px; height: 400px; border: 0; background: white; box-shadow: -2px 0 18px #19313a14; }',
+  '.copy-page { padding: 20px 24px; }',
+  '.copy-page h1, .grades-page h1 { margin: 0 0 5px; font-size: 23px; line-height: 1.2; }',
+  '.copy-page > p { margin: 0 0 18px; color: #405d56; }',
+  '.copy-page pre { margin: 0; padding: 20px; border: 1px solid #bfd5cd; border-radius: 9px; background: white; font: 14px/1.65 system-ui, sans-serif; white-space: pre-wrap; overflow-wrap: anywhere; }',
+  '.copy-page .demo { margin-top: 15px; }',
+  '.copy-page iframe { position: absolute; left: -1000px; top: 0; width: 420px; height: 600px; border: 0; }',
+  '.grades-page { padding: 20px 24px; background: #fff; }',
+  '.grades-page > p { margin: 5px 0 18px; color: #52666b; }',
+  '.date-grid { display: grid; grid-template-columns: 224px 1fr; border: 1px solid #e1e9e5; border-radius: 6px; overflow: hidden; }',
+  '.date-grid__table { width: 100%; table-layout: fixed; border-collapse: collapse; }',
+  '.date-grid__table th { height: 42px; padding: 8px; background: #f1f7f4; color: #52666b; font-size: 12px; font-weight: 500; border-bottom: 1px solid #e1e9e5; }',
+  '.date-grid__table td { height: 54px; padding: 10px 12px; border-bottom: 1px solid #e8efeb; font-size: 16px; }',
+  '.date-grid__table tr:last-child td { border-bottom: 0; }',
+  '.date-grid__container_position_left th { text-align: left; padding-left: 12px; }',
+  '.date-grid__cell_type_row-name { color: #4759da; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }',
+  '.date-grid__container_position_middle td { text-align: center; border-left: 1px solid #e8efeb; }',
+  '.estimate-cell { display: flex; justify-content: center; align-items: center; gap: 8px; }',
+  '.estimate_view_danger { color: #d52d3a; }',
+  '.estimate_view_severe-warning { color: #ce6500; }',
+  '.estimate_view_warning { color: #b39308; }',
+  '.estimate_view_success { color: #19903a; }',
+  '.estimate_view_default { color: #52666b; }',
+  '.grades-page .demo { margin-top: 14px; }'
+].join('\n');
+
+const screenshots = [
+  { route: '/preview/homework', file: 'screenshots/01-homework.png',
+    title: 'ДЗ по значку расширения', caption: 'ФИО, задания и галочки — даже при закрытом дневнике.' },
+  { route: '/estimate', file: 'screenshots/02-averages.png' },
+  { route: '/preview/copy', file: 'screenshots/03-copy.png' },
+  { route: '/preview/delete', file: 'screenshots/04-delete-confirmation.png',
+    title: 'Удаление заданий', caption: 'Подтверждение с ФИО и количеством выполненных заданий.' },
+  { route: '/preview/restore', file: 'screenshots/05-restore.png',
+    title: 'Можно восстановить', caption: 'Удалённые задания возвращаются в «Сделано» с галочками.' }
+];
+
+function popupPreview(entry) {
+  return '<div class="preview"><aside><div class="brand"><img src="/icon.svg" alt="">Дневник СПб</div>' +
+    '<h1>' + entry.title + '</h1><p>' + entry.caption + '</p>' +
+    '<div class="demo">Демонстрационные данные</div></aside>' +
+    '<iframe class="popup-frame" src="/extension/popup.html?view=' + entry.route.split('/').pop() +
+    '" title="Окно расширения"></iframe></div>';
 }
-function schedulePage() {
-  const days = ['Понедельник','Вторник','Среда','Четверг','Пятница'];
-  const subjects = [['Математика','Русский язык','История'],['Литература','Математика','Биология'],['Русский язык','География','Математика'],['История','Литература','Информатика'],['Математика','Биология','Русский язык']];
-  const topics = ['Повторение изученного','Практическая работа','Работа с учебником'];
-  return chromeHeader('schedule') + `<section class="card"><h1>Расписание</h1><div class="period"><strong>23.11.2026 — 29.11.2026</strong><span>Предыдущая неделя　 ·　 Текущая неделя　 ·　 Следующая неделя</span></div><list-events class="schedule">` +
-    days.map((day,index)=>`<div><div class="day-header">${day}<small>${23+index}.11.26</small></div>`+subjects[index].map((subject,lesson)=>`<div class="schedule-event"><span class="lesson-number">${lesson+1} урок</span><div class="schedule-event__subject">${subject}</div><div class="topic">${topics[lesson]}</div><div class="schedule-event__homework">Домашнее задание:<button class="schedule-event__icon-button" type="button">▤</button></div></div>`).join('')+'</div>').join('') +
-    `</list-events></section><p class="caption">Список и галочки сохраняются в этом браузере. Сбор заданий — только по кнопке «Обновить неделю».</p></main>`;
+
+function copyPreview() {
+  return '<main class="copy-page"><h1>Скопировать и отправить</h1>' +
+    '<p>Задания с датами и отметками выполнения</p><pre id="copied-list"></pre>' +
+    '<div class="demo">Текст из кнопки «Скопировать список» · Демонстрационные данные</div>' +
+    '<iframe src="/extension/popup.html" title="Окно расширения"></iframe></main>';
 }
-function cell(values) {
-  const view = {1:'danger',2:'danger',3:'severe-warning',4:'warning',5:'success'};
-  return '<td class="date-grid__cell_type_estimate"><feature-estimate-cell><div class="estimate-cell">' + values.map(value=>`<feature-estimate><div class="estimate estimate_theme_colour estimate_view_${view[value]||'default'} estimate_size_m"><span class="estimate__value">${value}</span></div></feature-estimate>`).join('')+'</div></feature-estimate-cell></td>';
+
+function gradeCell(values) {
+  const views = { 1: 'danger', 2: 'danger', 3: 'severe-warning', 4: 'warning', 5: 'success' };
+  return '<td class="date-grid__cell_type_estimate"><feature-estimate-cell><div class="estimate-cell">' +
+    values.map(value => '<feature-estimate><div class="estimate estimate_theme_colour estimate_view_' +
+      (views[value] || 'default') + '"><span class="estimate__value">' + value +
+      '</span></div></feature-estimate>').join('') + '</div></feature-estimate-cell></td>';
 }
-function gradesPage() {
-  const names = ['Биология','География','Иностранный язык','История','Математика','Русский язык'];
-  const grades = [[[5],[],[4],[],[5],[],[4],[]],[[3],[],[2],[],[5],[],[4],[]],[[5],[5],[],[4],[],[5],[],[5]],[[3],[],[5],[],[5,4],[],[4],[]],[[5],[5,3,2],[3],[4],[2,3],[3,2],[4],['Н']],[[4],[],[5],[],[4],[],[5],[]]];
-  return chromeHeader('estimate') + '<section class="card"><h1>Текущая успеваемость</h1><div class="period"><strong>Период: II четверть</strong><span>Средний балл рядом с названием предмета</span></div><div class="date-grid">'+
-    '<div class="date-grid__container date-grid__container_position_left"><table class="date-grid__table"><thead><tr><th>Предметы:</th></tr></thead><tbody>'+names.map(name=>`<tr><td class="date-grid__cell_type_row-name" title="${name}">${name}</td></tr>`).join('')+'</tbody></table></div>'+
-    '<div class="date-grid__container date-grid__container_position_middle"><table class="date-grid__table"><thead><tr><th colspan="8">ноябрь 2026</th></tr><tr>'+['05','06','09','10','11','12','13','16'].map(day=>`<th>${day}</th>`).join('')+'</tr></thead><tbody>'+grades.map(row=>'<tr>'+row.map(cell).join('')+'</tr>').join('')+'</tbody></table></div>'+
-    '<div class="date-grid__container date-grid__container_position_right"><table class="date-grid__table"><thead><tr><th>Пропуски:</th></tr></thead><tbody>'+names.map(()=>'<tr><td style="color:#75848c;font-size:13px">0 - 8</td></tr>').join('')+'</tbody></table></div></div></section><p class="caption">Простое среднее за выбранный период. Буквы и служебные отметки пропускаются.</p></main>';
+
+function gradesPreview() {
+  const names = ['Биология', 'Математика', 'Русский язык', 'История'];
+  const grades = [
+    [[5], [4], [5], [4]],
+    [[3], [4, 2], [4], [3]],
+    [[4], [5], [4], [5]],
+    [[4], [5], [4], [4]]
+  ];
+  return '<main class="grades-page"><h1>Средние оценки рядом с предметом</h1>' +
+    '<p>Фрагмент страницы «Отметки» · II четверть</p><div class="date-grid">' +
+    '<div class="date-grid__container_position_left"><table class="date-grid__table"><thead><tr><th>Предметы / среднее</th></tr></thead><tbody>' +
+    names.map(name => '<tr><td class="date-grid__cell_type_row-name" title="' + name + '">' + name + '</td></tr>').join('') +
+    '</tbody></table></div><div class="date-grid__container_position_middle"><table class="date-grid__table"><thead><tr>' +
+    ['01 дек', '02 дек', '03 дек', '04 дек'].map(day => '<th>' + day + '</th>').join('') +
+    '</tr></thead><tbody>' + grades.map(row => '<tr>' + row.map(gradeCell).join('') + '</tr>').join('') +
+    '</tbody></table></div></div><div class="demo">Демонстрационные данные · Расчёт по числовым оценкам за период</div></main>';
 }
-function promoPage() {
-  return `<style>body{margin:0;width:440px;height:280px;overflow:hidden;background:radial-gradient(circle at 75% 30%,#237f6c,#0c433c);font-family:system-ui}.book{position:absolute;width:252px;height:252px;left:94px;top:14px}.mark{position:absolute;right:38px;top:55px;background:white;color:#22a447;padding:10px 16px;border-radius:13px;font-size:30px;font-weight:750;box-shadow:0 8px 24px #052b342c}.task{position:absolute;left:30px;bottom:50px;border:1px solid #8bb7a9;background:#fcfffe;border-radius:9px;padding:9px 13px;color:#12584e;box-shadow:0 8px 24px #052b342c;font-size:25px} .line{display:inline-block;width:45px;border-top:4px solid #8fb9ab;vertical-align:middle;margin-left:8px}</style><img class="book" src="/icon.svg" alt=""><div class="mark">4,67</div><div class="task">✓<span class="line"></span></div>`;
+
+function promoPreview() {
+  return '<style>body{width:440px;height:280px;background:radial-gradient(circle at 75% 30%,#237f6c,#0c433c)}' +
+    '.book{position:absolute;width:252px;height:252px;left:94px;top:14px}' +
+    '.mark{position:absolute;right:38px;top:55px;background:white;color:#22a447;padding:10px 16px;border-radius:13px;font-size:30px;font-weight:750;box-shadow:0 8px 24px #052b342c}' +
+    '.task{position:absolute;left:30px;bottom:50px;border:1px solid #8bb7a9;background:#fcfffe;border-radius:9px;padding:9px 13px;color:#12584e;box-shadow:0 8px 24px #052b342c;font-size:25px}' +
+    '.line{display:inline-block;width:45px;border-top:4px solid #8fb9ab;vertical-align:middle;margin-left:8px}</style>' +
+    '<img class="book" src="/icon.svg" alt=""><div class="mark">4,67</div><div class="task">✓<span class="line"></span></div>';
 }
-const server = createServer((req,res)=>{
-  if(req.url==='/icon.svg'){res.setHeader('Content-Type','image/svg+xml');res.end(readFileSync(new URL('icon.svg',store)));return;}
-  res.setHeader('Content-Type','text/html;charset=utf-8');
-  const script = text=>'<script>'+text+'</script>';
-  const promo = req.url==='/promo';
-  res.end('<!doctype html><html lang="ru"><meta charset="utf-8"><head><style>'+baseCSS+'\n'+styles+'</style></head><body>' +
-    (promo?promoPage():req.url==='/estimate'?gradesPage():schedulePage())+
-    (promo?'':script(setup)+code.map(script).join(''))+'</body></html>');
-});
-await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
-let sequence=0;
-async function connect(url){const socket=new WebSocket(url);await new Promise((resolve,reject)=>{socket.addEventListener('open',resolve,{once:true});socket.addEventListener('error',reject,{once:true});});return socket;}
-function rpc(socket,method,params={}){return new Promise((resolve,reject)=>{const id=++sequence;const timer=setTimeout(()=>{socket.removeEventListener('message',listener);reject(new Error('CDP timeout: '+method));},15000);function listener(event){const message=JSON.parse(event.data);if(message.id!==id)return;clearTimeout(timer);socket.removeEventListener('message',listener);if(message.error)reject(new Error(JSON.stringify(message.error)));else resolve(message.result);}socket.addEventListener('message',listener);socket.send(JSON.stringify({id,method,params}));});}
-const profile=mkdtempSync(join(tmpdir(),'petedu-store-'));
-let browser,control;
-const sockets=[];
-try{
-  browser=spawn(process.env.CHROME_BIN||'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', ['--headless=new','--disable-gpu','--no-first-run','--no-default-browser-check','--disable-background-timer-throttling','--disable-renderer-backgrounding','--user-data-dir='+profile,'--remote-debugging-port=0','about:blank'],{stdio:['ignore','ignore','pipe']});
-  const address=await new Promise((resolve,reject)=>{let output='';const timer=setTimeout(()=>reject(new Error('Chrome did not start')),15000);browser.once('error',error=>{clearTimeout(timer);reject(error);});browser.stderr.on('data',chunk=>{output+=chunk;const match=output.match(/DevTools listening on (ws:\/\/[^\s]+)/);if(match){clearTimeout(timer);resolve(match[1]);}});});
-  control=await connect(address);
-  for(const entry of [
-    {route:'/schedule',file:'screenshots/01-homework.png',width:1280,height:800},
-    {route:'/estimate',file:'screenshots/02-averages.png',width:1280,height:800},
-    {route:'/promo',file:'promo-440x280.png',width:440,height:280}
-  ]){
-    const {targetId}=await rpc(control,'Target.createTarget',{url:'about:blank'});
-    const targets=await(await fetch('http://'+new URL(address).host+'/json/list')).json();
-    const socket=await connect(targets.find(target=>target.id===targetId).webSocketDebuggerUrl);sockets.push(socket);
-    await rpc(socket,'Emulation.setDeviceMetricsOverride',{width:entry.width,height:entry.height,deviceScaleFactor:1,mobile:false});
-    await rpc(socket,'Page.navigate',{url:'http://127.0.0.1:'+server.address().port+entry.route});
-    async function evaluate(expression){const result=await rpc(socket,'Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});if(result.exceptionDetails)throw new Error(JSON.stringify(result.exceptionDetails));return result.result.value;}
-    async function until(expression){for(let attempt=0;attempt<100;attempt++){if(await evaluate(expression))return;await new Promise(resolve=>setTimeout(resolve,100));}throw new Error('Preview did not become ready: '+entry.route);}
-    await until('document.readyState === "complete"');
-    if(entry.route==='/schedule'){
-      await until('!!document.getElementById("petersburgedu-homework-checklist")');
-      await evaluate('document.getElementById("petersburgedu-homework-checklist").shadowRoot.querySelector(".launch").click()');
-      await until('document.getElementById("petersburgedu-homework-checklist").shadowRoot.querySelectorAll(".task").length === 3');
-    }else if(entry.route==='/estimate')await until('document.querySelectorAll("[data-petedu-average]").length === 6');
-    await evaluate('document.fonts.ready.then(()=>true)');
-    await new Promise(resolve=>setTimeout(resolve,250));
-    const shot=await rpc(socket,'Page.captureScreenshot',{format:'png',captureBeyondViewport:false});
-    writeFileSync(new URL(entry.file,store),Buffer.from(shot.data,'base64'));
-    console.log('Created store/'+entry.file);
-    socket.close();sockets.pop();await rpc(control,'Target.closeTarget',{targetId});
+
+const server = createServer((req, res) => {
+  const requestURL = new URL(req.url, 'http://localhost');
+  const path = requestURL.pathname;
+  if (path === '/icon.svg') {
+    res.setHeader('Content-Type', 'image/svg+xml');
+    res.end(readFileSync(new URL('icon.svg', store)));
+    return;
   }
-}finally{
-  for(const socket of sockets)socket.close();control?.close();
-  if(browser&&browser.exitCode===null){const ended=new Promise(resolve=>browser.once('exit',resolve));browser.kill();await ended;}
-  server.close();rmSync(profile,{recursive:true,force:true,maxRetries:5,retryDelay:200});
+  if (path === '/extension/popup.css' || path === '/extension/popup.js') {
+    res.setHeader('Content-Type', path.endsWith('.css') ? 'text/css' : 'text/javascript');
+    res.end(read(path.split('/').pop()));
+    return;
+  }
+  res.setHeader('Content-Type', 'text/html;charset=utf-8');
+  if (path === '/extension/popup.html') {
+    const data = structuredClone(saved);
+    if (requestURL.searchParams.get('view') === 'restore') {
+      data[key].find(task => task.id === 'demo-math').done = false;
+    }
+    const bootstrap = 'const saved = ' + JSON.stringify(data) + ';\n' + setup;
+    res.end(read('popup.html').replace('<head>', '<head><script>' + bootstrap + '</script>'));
+    return;
+  }
+  const entry = screenshots.find(entry => entry.route === path);
+  if (!entry && path !== '/promo') {
+    res.writeHead(404);
+    res.end('Not found');
+    return;
+  }
+  let content = promoPreview();
+  let extra = '';
+  if (path === '/estimate') {
+    content = gradesPreview();
+    extra = '<style>' + read('grades.css') + '</style><script>' + read('grades.js') + '</script>';
+  } else if (path === '/preview/copy') content = copyPreview();
+  else if (entry) content = popupPreview(entry);
+  res.end('<!doctype html><html lang="ru"><head><meta charset="utf-8"><style>' + previewCss +
+    '</style></head><body>' + content + extra + '</body></html>');
+});
+await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+
+let sequence = 0;
+async function connect(url) {
+  const socket = new WebSocket(url);
+  await new Promise((resolve, reject) => {
+    socket.addEventListener('open', resolve, { once: true });
+    socket.addEventListener('error', reject, { once: true });
+  });
+  return socket;
+}
+
+function rpc(socket, method, params = {}) {
+  return new Promise((resolve, reject) => {
+    const id = ++sequence;
+    const timer = setTimeout(() => {
+      socket.removeEventListener('message', listener);
+      reject(new Error('CDP timeout: ' + method));
+    }, 15000);
+    function listener(event) {
+      const message = JSON.parse(event.data);
+      if (message.id !== id) return;
+      clearTimeout(timer);
+      socket.removeEventListener('message', listener);
+      if (message.error) reject(new Error(JSON.stringify(message.error)));
+      else resolve(message.result);
+    }
+    socket.addEventListener('message', listener);
+    socket.send(JSON.stringify({ id, method, params }));
+  });
+}
+
+const profile = mkdtempSync(join(tmpdir(), 'petedu-store-'));
+let browser;
+let control;
+const sockets = [];
+try {
+  browser = spawn(process.env.CHROME_BIN || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', [
+    '--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
+    '--disable-background-timer-throttling', '--disable-renderer-backgrounding',
+    '--user-data-dir=' + profile, '--remote-debugging-port=0', 'about:blank'
+  ], { stdio: ['ignore', 'ignore', 'pipe'] });
+  const address = await new Promise((resolve, reject) => {
+    let output = '';
+    const timer = setTimeout(() => reject(new Error('Chrome did not start')), 15000);
+    browser.once('error', error => { clearTimeout(timer); reject(error); });
+    browser.stderr.on('data', chunk => {
+      output += chunk;
+      const match = output.match(/DevTools listening on (ws:\/\/[^\s]+)/);
+      if (match) { clearTimeout(timer); resolve(match[1]); }
+    });
+  });
+  control = await connect(address);
+  const entries = [...screenshots, { route: '/promo', file: 'promo-440x280.png' }];
+  for (const entry of entries) {
+    const { targetId } = await rpc(control, 'Target.createTarget', { url: 'about:blank' });
+    const targets = await (await fetch('http://' + new URL(address).host + '/json/list')).json();
+    const socket = await connect(targets.find(target => target.id === targetId).webSocketDebuggerUrl);
+    sockets.push(socket);
+    const promo = entry.route === '/promo';
+    // At 640x400 in the store, one CSS pixel remains one displayed pixel.
+    await rpc(socket, 'Emulation.setDeviceMetricsOverride', {
+      width: promo ? 440 : 640, height: promo ? 280 : 400, deviceScaleFactor: promo ? 1 : 2, mobile: false
+    });
+    await rpc(socket, 'Page.navigate', { url: 'http://127.0.0.1:' + server.address().port + entry.route });
+    async function evaluate(expression) {
+      const result = await rpc(socket, 'Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
+      if (result.exceptionDetails) throw new Error(JSON.stringify(result.exceptionDetails));
+      return result.result.value;
+    }
+    async function until(expression) {
+      for (let attempt = 0; attempt < 100; attempt++) {
+        if (await evaluate(expression)) return;
+        await new Promise(resolve => setTimeout(resolve, 100));
+      }
+      throw new Error('Preview did not become ready: ' + entry.route);
+    }
+    await until('document.readyState === "complete"');
+    if (entry.route === '/estimate') {
+      await until('document.querySelectorAll("[data-petedu-average]").length === 4');
+      const averages = await evaluate('[...document.querySelectorAll("[data-petedu-average]")].map(cell => cell.getAttribute("data-petedu-average"))');
+      if (averages.join(',') !== '4,50,3,20,4,50,4,25') throw new Error('Unexpected demonstration averages');
+    } else if (!promo) {
+      await until('!!document.querySelector("iframe").contentDocument?.querySelector("#learner-name")?.textContent && document.querySelector("iframe").contentDocument.querySelector("#tasks").getAttribute("aria-busy") === "false"');
+      await evaluate('window.popup = document.querySelector("iframe").contentWindow; true');
+      if (entry.route === '/preview/copy') {
+        await evaluate('popup.document.querySelector("[data-filter=all]").click(); popup.document.getElementById("copy").click()');
+        await until('!!popup.copiedText');
+        await evaluate('document.getElementById("copied-list").textContent = popup.copiedText; true');
+      } else if (entry.route === '/preview/delete') {
+        await evaluate('popup.document.getElementById("clear-completed").click()');
+        await until('popup.document.getElementById("delete-dialog").open');
+      } else if (entry.route === '/preview/restore') {
+        await evaluate('popup.document.getElementById("restore-deleted").click()');
+        await until('popup.document.getElementById("status").textContent.includes("восстановлены") && popup.document.querySelectorAll("#tasks .task").length === 1');
+      }
+      await evaluate('popup.document.fonts.ready.then(() => true)');
+      const clipped = await evaluate('document.querySelector("aside h1") && document.querySelector("aside h1").scrollWidth > document.querySelector("aside h1").clientWidth');
+      if (clipped) throw new Error('Screenshot heading is clipped: ' + entry.route);
+    }
+    await evaluate('document.fonts.ready.then(() => true)');
+    await new Promise(resolve => setTimeout(resolve, 150));
+    const shot = await rpc(socket, 'Page.captureScreenshot', { format: 'png', captureBeyondViewport: false });
+    writeFileSync(new URL(entry.file, store), Buffer.from(shot.data, 'base64'));
+    console.log('Created store/' + entry.file);
+    socket.close();
+    sockets.pop();
+    await rpc(control, 'Target.closeTarget', { targetId });
+  }
+} finally {
+  for (const socket of sockets) socket.close();
+  control?.close();
+  if (browser && browser.exitCode === null) {
+    const ended = new Promise(resolve => browser.once('exit', resolve));
+    browser.kill();
+    await ended;
+  }
+  server.close();
+  rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 }
