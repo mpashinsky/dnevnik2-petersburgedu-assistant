@@ -2,13 +2,21 @@
 
 (() => {
   const learner = document.getElementById('learner');
+  const learnerName = document.getElementById('learner-name');
+  const learnerHint = document.getElementById('learner-hint');
+  const learnerPicker = document.getElementById('learner-picker');
   const list = document.getElementById('tasks');
   const empty = document.getElementById('empty');
   const status = document.getElementById('status');
   const copy = document.getElementById('copy');
+  const clearCompleted = document.getElementById('clear-completed');
+  const restoreDeleted = document.getElementById('restore-deleted');
+  const deleteDialog = document.getElementById('delete-dialog');
   const filters = [...document.querySelectorAll('[data-filter]')];
   let selectedKey = '';
   let tasks = [];
+  let deletedCount = 0;
+  let deletionTarget = null;
   let filter = 'todo';
   let loading = true;
   let saving = false;
@@ -108,6 +116,10 @@
     list.setAttribute('aria-busy', String(loading));
     learner.disabled = loading || saving || !learner.options.length;
     copy.disabled = loading || saving || !visible.length;
+    clearCompleted.disabled = loading || saving || !completed;
+    clearCompleted.textContent = 'Удалить выполненные · ' + completed;
+    restoreDeleted.hidden = deletedCount === 0;
+    restoreDeleted.disabled = loading || saving;
     empty.hidden = visible.length > 0;
     if (loading) empty.textContent = 'Открываю сохранённый список…';
     else if (!tasks.length) empty.textContent = 'Заданий пока нет. Откройте дневник и нажмите «Обновить неделю».';
@@ -131,12 +143,18 @@
       learner.replaceChildren(...profiles.map(profile => new Option(profile.name, profile.key)));
       selectedKey = next?.key || '';
       learner.value = selectedKey;
+      learnerName.textContent = next?.name || '';
+      learnerName.hidden = !next;
+      learnerHint.hidden = !next || next.hasName;
+      learnerPicker.hidden = profiles.length < 2;
       tasks = [];
+      deletedCount = 0;
       render();
       if (selectedKey) {
         const saved = await request('list', { key: selectedKey });
         if (current !== generation) return;
         tasks = saved.tasks;
+        deletedCount = saved.deletedCount ?? 0;
       }
     } catch (error) {
       if (current !== generation) return;
@@ -198,6 +216,48 @@
       render();
     });
   }
+  clearCompleted.addEventListener('click', () => {
+    deletionTarget = { key: selectedKey, ids: tasks.filter(task => task.done).map(task => task.id) };
+    document.getElementById('delete-summary').textContent =
+      learnerName.textContent + '. Заданий к удалению: ' + deletionTarget.ids.length + '.';
+    deleteDialog.returnValue = '';
+    deleteDialog.showModal();
+  });
+  deleteDialog.addEventListener('close', async () => {
+    const target = deletionTarget;
+    deletionTarget = null;
+    if (deleteDialog.returnValue !== 'delete' || !target) return;
+    saving = true;
+    announce('');
+    render();
+    try {
+      const response = await request('clear-completed', target);
+      await load();
+      if (target.key === selectedKey) announce('Удалено выполненных заданий: ' + response.removed);
+    } catch (error) {
+      announce(error.message, true);
+    } finally {
+      saving = false;
+      render();
+    }
+  });
+  restoreDeleted.addEventListener('click', async () => {
+    const owner = selectedKey;
+    saving = true;
+    announce('');
+    render();
+    try {
+      await request('restore-deleted', { key: owner });
+      filter = 'done';
+      await load();
+      if (owner === selectedKey) announce('Задания восстановлены в «Сделано».');
+    } catch (error) {
+      announce(error.message, true);
+    } finally {
+      saving = false;
+      render();
+    }
+  });
   copy.addEventListener('click', async () => {
     const owner = selectedKey;
     try {

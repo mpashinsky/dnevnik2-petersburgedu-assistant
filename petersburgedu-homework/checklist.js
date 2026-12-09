@@ -210,10 +210,11 @@
       const learner = homeworkDiary.learner();
       learnerLabel.textContent = learner?.name ?? '';
       learnerLabel.hidden = !learner;
-      if (scope?.identity === learner?.identity && !(retry && scope?.failed)) return scope;
+      if (scope?.identity === learner?.identity && scope?.name === learner?.name && !(retry && scope?.failed)) return scope;
 
       scope = learner ? {
         identity: learner.identity,
+        name: learner.name,
         key: null,
         notice: importing ? 'Ученик изменился. Можно обновить неделю.' : ''
       } : null;
@@ -330,7 +331,7 @@
     const syncStorage = (changes, area) => {
       const key = scope?.key;
       if (area === 'local' && key && changes[key]) {
-        tasks = changes[key].newValue ?? [];
+        tasks = (changes[key].newValue ?? []).filter(task => !task.deleted);
         if (panel.hidden) return;
         const focused = shadow.activeElement;
         if (focused?.matches('input')) {
@@ -344,7 +345,7 @@
 
     let checkFrame = null;
     function queueLearnerCheck() {
-      if (checkFrame !== null || (panel.hidden && !importing)) return;
+      if (checkFrame !== null) return;
       checkFrame = requestAnimationFrame(() => {
         checkFrame = null;
         syncLearner();
@@ -362,6 +363,7 @@
     const pollLearner = window.setInterval(queueLearnerCheck, 1200);
     chrome.storage.onChanged.addListener(syncStorage);
     document.documentElement.append(host);
+    queueLearnerCheck();
     return () => {
       scope = null;
       learnerObserver.disconnect();

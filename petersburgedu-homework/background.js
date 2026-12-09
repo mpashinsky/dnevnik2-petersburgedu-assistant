@@ -20,9 +20,22 @@ function taskKey(task) {
   ]);
 }
 
+async function taskFingerprint(task) {
+  const content = new TextEncoder().encode(taskKey(task));
+  const hash = await crypto.subtle.digest('SHA-256', content);
+  return Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
+function taskList(tasks) {
+  return {
+    tasks: tasks.filter(task => !task.deleted),
+    deletedCount: tasks.filter(task => task.deleted).length
+  };
+}
+
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
   const popup = sender.url === chrome.runtime.getURL('popup.html');
-  const allowed = popup ? ['learners', 'list', 'mark'] : ['list', 'import', 'mark'];
+  const allowed = popup ? ['learners', 'list', 'mark', 'clear-completed', 'restore-deleted'] : ['list', 'import', 'mark'];
   if (sender.id !== chrome.runtime.id || (!sender.tab && !popup) ||
       !allowed.includes(message?.type) ||
       (message.type !== 'learners' && !learnerKey.test(message.key))) return;
@@ -36,7 +49,7 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
         .filter(key => learnerKey.test(key) && !all['legacy-owner:' + key] &&
           (Object.hasOwn(names, key) || Array.isArray(all[key])));
       const learners = keys.map((key, index) => ({
-        key, name: names[key] || 'Сохранённый ученик ' + (index + 1)
+        key, name: names[key] || 'Сохранённый ученик ' + (index + 1), hasName: Boolean(names[key])
       }));
       return { learners, selectedKey: all[selectedLearnerKey] };
     }
@@ -52,23 +65,57 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
       if (metadata[selectedLearnerKey] !== key) changes[selectedLearnerKey] = key;
       if (Object.keys(changes).length) await chrome.storage.local.set(changes);
       const { legacyKey } = message;
-      if (popup || stored || !learnerKey.test(legacyKey) || legacyKey === key) return { tasks: stored ?? [] };
+      if (popup || stored || !learnerKey.test(legacyKey) || legacyKey === key) return taskList(stored ?? []);
       const claim = `legacy-owner:${legacyKey}`;
-      const previous = await chrome.storage.local.get([legacyKey, claim]);
-      if (!previous[legacyKey]?.length || previous[claim]) return { tasks: [] };
-      await chrome.storage.local.set({ [key]: previous[legacyKey], [claim]: key });
-      return { tasks: previous[legacyKey] };
+      const previous = await chrome.storage.local.get([legacyKey, claim, 'deleted:' + legacyKey]);
+      if (!previous[legacyKey]?.length || previous[claim]) return taskList([]);
+      await chrome.storage.local.set({
+        [key]: previous[legacyKey],
+        [claim]: key,
+        ['deleted:' + key]: previous['deleted:' + legacyKey] ?? []
+      });
+      return taskList(previous[legacyKey]);
+    }
+
+    const deletedKey = 'deleted:' + key;
+    if (message.type === 'clear-completed') {
+      const approved = new Set(message.ids ?? []);
+      const completed = (stored ?? []).filter(task => task.done && !task.deleted && approved.has(task.id));
+      const ids = new Set(completed.map(task => task.id));
+      const tasks = (stored ?? []).map(task => ids.has(task.id) ? { ...task, deleted: true } : task);
+      const deleted = (await chrome.storage.local.get(deletedKey))[deletedKey] ?? [];
+      const fingerprints = await Promise.all(completed.map(taskFingerprint));
+      await chrome.storage.local.set({
+        [key]: tasks,
+        [deletedKey]: [...new Set([...deleted, ...fingerprints])]
+      });
+      return { ...taskList(tasks), removed: completed.length };
+    }
+    if (message.type === 'restore-deleted') {
+      const tasks = (stored ?? []).map(task => task.deleted ? { ...task, deleted: false } : task);
+      await chrome.storage.local.set({ [key]: tasks, [deletedKey]: [] });
+      return taskList(tasks);
     }
 
     const tasks = new Map((stored ?? []).map(task => [task.id, task]));
     if (message.type === 'import') {
+      const deleted = new Set((await chrome.storage.local.get(deletedKey))[deletedKey] ?? []);
       for (const task of message.tasks) {
         const previous = tasks.get(task.id);
-        tasks.set(task.id, { ...task, done: previous?.done ?? false });
+        if (deleted.size && deleted.has(await taskFingerprint(task))) {
+          if (previous && !previous.deleted) tasks.set(task.id, { ...task, done: true, deleted: true });
+          continue;
+        }
+        if (previous?.deleted) {
+          const archivedId = 'deleted:' + await taskFingerprint(previous);
+          tasks.set(archivedId, { ...previous, id: archivedId });
+        }
+        tasks.set(task.id, { ...task, done: previous?.deleted ? false : previous?.done ?? false });
       }
       // Recalculate all imported records before comparing their deadlines.
       const unique = new Map();
       for (const task of tasks.values()) {
+        if (task.deleted) continue;
         const key = taskKey(task);
         const duplicate = unique.get(key);
         if (duplicate) {
@@ -80,13 +127,13 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
       }
     } else {
       const task = tasks.get(message.id);
-      if (!task) throw new Error('Задание не найдено.');
+      if (!task || task.deleted) throw new Error('Задание не найдено.');
       tasks.set(task.id, { ...task, done: message.done === true });
     }
 
     const result = [...tasks.values()];
     await chrome.storage.local.set({ [key]: result });
-    return { tasks: result };
+    return taskList(result);
   });
 
   pending = operation;

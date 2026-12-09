@@ -6,7 +6,7 @@
 
 ## Материалы
 
-- `dist/petersburgedu-homework-1.0.0.zip`: пакет расширения; manifest.json лежит в корне ZIP.
+- `dist/petersburgedu-homework-1.0.1.zip`: пакет расширения; manifest.json лежит в корне ZIP.
 - `petersburgedu-homework/icons/icon-128.png`: иконка магазина 128×128.
 - `store/screenshots/01-homework.png` и `02-averages.png`: снимки 1280×800 с демонстрационными данными.
 - `store/promo-440x280.png`: дополнительный рекламный блок.

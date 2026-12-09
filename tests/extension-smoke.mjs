@@ -17,6 +17,7 @@ const setup = `
 const storedForTest = {};
 const storageListeners = new Set();
 let backgroundListener;
+let failStorageWriteForTest = false;
 window.popupRequestForTest = message => new Promise(resolve =>
   backgroundListener(message, {id:'test-extension', url:chrome.runtime.getURL('popup.html')}, resolve));
 window.chrome = {
@@ -36,6 +37,10 @@ window.chrome = {
         return Object.fromEntries((Array.isArray(keys) ? keys : [keys]).map(key => [key, storedForTest[key]]));
       },
       async set(values) {
+        if (failStorageWriteForTest) {
+          failStorageWriteForTest = false;
+          throw new Error('Storage unavailable');
+        }
         const changes = {};
         for (const [key, newValue] of Object.entries(values)) {
           changes[key] = {oldValue: storedForTest[key], newValue};
@@ -141,6 +146,10 @@ const suite = `
     }
     throw new Error(name + ': ' + panel()?.shadowRoot.querySelector('.status').textContent);
   }
+  await waitFor(() => Object.values(storedForTest['homework:learners'] ?? {}).includes('Тестовый Ученик'),
+    'Save learner name while diary panel is closed');
+  check(panel().shadowRoot.querySelector('.panel').hidden && openedHomework === 0,
+    'Saving learner name does not open panel or import homework');
   panel().shadowRoot.querySelector('.launch').click();
   await waitFor(() => !panel().shadowRoot.querySelector('.empty').hidden, 'Open saved empty list');
   check(openedHomework === 0 && capturedBookClicks === 1,
@@ -459,6 +468,8 @@ const suite = `
   selection().dispatchEvent(new Event('change'));
   await waitFor(() => !selection().disabled && popupDoc.querySelectorAll('.task').length === 1,
     'Select old saved learner');
+  check(popupDoc.getElementById('learner-name').textContent.startsWith('Сохранённый ученик ') &&
+    !popupDoc.getElementById('learner-hint').hidden, 'Unnamed saved list explains how to load learner full name');
   check(!homeworkDiary.onSchedule() && popupDoc.querySelector('.description').textContent === offlineTasks[0].description &&
     popupDoc.querySelector('.files a').href === 'https://example.com/rule.pdf',
     'Popup reads saved homework and attachments without the diary page');
@@ -493,6 +504,10 @@ const suite = `
   document.body.append(fixture);
   history.pushState({}, '', '/schedule');
   checkViewForTest();
+  await waitFor(() => popupDoc.getElementById('learner-name').textContent === 'Ученик Офлайн' &&
+    popupDoc.getElementById('learner-hint').hidden, 'Load full name without opening diary panel');
+  check(panel().shadowRoot.querySelector('.panel').hidden,
+    'Full name is captured with diary panel closed');
   panel().shadowRoot.querySelector('.launch').click();
   await waitFor(() => panel().shadowRoot.querySelector('.done').textContent.includes('2') &&
     selection().selectedOptions[0].textContent === 'Ученик Офлайн', 'Register real name for existing unnamed list');
@@ -509,6 +524,103 @@ const suite = `
   await waitFor(() => !selection().disabled && popupDoc.getElementById('copy').disabled, 'Switch to empty learner');
   check(popupDoc.querySelectorAll('.task').length === 0 && storedForTest[offlineKey].every(task => task.done),
     'Learner selection keeps saved lists separate');
+  const otherLearnerKey = [...selection().options].find(option => option.textContent === 'Тестовый Ученик').value;
+  const otherLearnerTasks = JSON.stringify(storedForTest[otherLearnerKey]);
+  check(popupDoc.getElementById('clear-completed').disabled, 'Empty learner cannot clear completed tasks');
+  selection().value = offlineKey;
+  selection().dispatchEvent(new Event('change'));
+  await waitFor(() => !selection().disabled && popupDoc.querySelectorAll('.task').length === 2, 'Return to learner before clearing');
+  popupDoc.querySelector('input').click();
+  await waitFor(() => !selection().disabled && !storedForTest[offlineKey][0].done, 'Keep one pending task before clearing');
+  popupDoc.getElementById('clear-completed').click();
+  check(popupDoc.getElementById('delete-dialog').open &&
+    popupDoc.getElementById('delete-summary').textContent.includes('Ученик Офлайн') &&
+    popupDoc.getElementById('delete-summary').textContent.includes('1') &&
+    popupDoc.getElementById('delete-warning').textContent.includes('недоступны'),
+    'Deletion confirmation identifies learner and count and warns about unavailable data');
+  popupDoc.querySelector('#delete-dialog button[value="cancel"]').click();
+  await waitFor(() => !popupDoc.getElementById('delete-dialog').open, 'Cancel deletion');
+  check(storedForTest[offlineKey].every(task => !task.deleted), 'Cancel keeps completed homework available');
+  function confirmDeletion() {
+    popupDoc.getElementById('clear-completed').click();
+    popupDoc.getElementById('confirm-delete').click();
+  }
+  failStorageWriteForTest = true;
+  confirmDeletion();
+  await waitFor(() => !selection().disabled && popupDoc.getElementById('status').classList.contains('error'), 'Report failed deletion');
+  check(storedForTest[offlineKey].length === 2 && storedForTest[offlineKey].every(task => !task.deleted) &&
+    !storedForTest['deleted:' + offlineKey],
+    'Failed deletion preserves tasks and does not record fingerprints');
+  confirmDeletion();
+  await waitFor(() => !selection().disabled && storedForTest[offlineKey].some(task => task.deleted), 'Delete completed tasks from popup');
+  check(storedForTest[offlineKey][0].id === 'offline-russian' && !storedForTest[offlineKey][0].done &&
+    storedForTest[offlineKey].length === 2 && storedForTest[offlineKey][1].deleted &&
+    JSON.stringify(storedForTest[otherLearnerKey]) === otherLearnerTasks &&
+    popupDoc.getElementById('clear-completed').disabled,
+    'Clearing marks completed records deleted and keeps pending tasks and other learners intact');
+  popupDoc.getElementById('copy').click();
+  await waitFor(() => popup.contentWindow.copiedForTest === todoCopy, 'Deleted tasks are excluded from copied text');
+  const deletedMark = await window.popupRequestForTest({type:'mark', key:offlineKey, id:'offline-math', done:false});
+  check(Boolean(deletedMark.error), 'Deleted task cannot be marked through the visible-list API');
+  check(storedForTest['deleted:' + offlineKey].length === 1 &&
+    /^[a-f0-9]{64}$/.test(storedForTest['deleted:' + offlineKey][0]),
+    'Deleted homework is remembered by a local SHA-256 fingerprint');
+  await waitFor(() => panel().shadowRoot.querySelector('.done').textContent.includes('0'),
+    'Deletion updates site panel');
+  await chrome.runtime.sendMessage({type:'import', key:offlineKey,
+    tasks:[offlineTasks[1], {...offlineTasks[1], id:'offline-math-duplicate'}]});
+  await waitFor(() => !selection().disabled, 'Finish repeated import after deletion');
+  check(storedForTest[offlineKey].length === 2 && popupDoc.querySelectorAll('.task').length === 1,
+    'Deleted homework stays hidden even with a different source lesson ID');
+  await chrome.runtime.sendMessage({type:'import', key:offlineKey,
+    tasks:[{...offlineTasks[1], description:'Решить задачу 124'}]});
+  await waitFor(() => !selection().disabled && popupDoc.querySelectorAll('.task').length === 2, 'Load teacher change after deletion');
+  check(storedForTest[offlineKey].some(task => task.description === 'Решить задачу 124' && !task.done),
+    'Changed homework is imported as a new pending task');
+  check(storedForTest[offlineKey].some(task => task.deleted && task.description === 'Решить задачу 123'),
+    'Teacher edit preserves deleted original for restoration');
+  for (const task of storedForTest[offlineKey].filter(task => !task.deleted)) {
+    await chrome.runtime.sendMessage({type:'mark', key:offlineKey, id:task.id, done:true});
+  }
+  await waitFor(() => !selection().disabled && popupDoc.querySelectorAll('input:checked').length === 2, 'Complete remaining tasks');
+  confirmDeletion();
+  await waitFor(() => !selection().disabled && storedForTest[offlineKey].every(task => task.deleted), 'Clear all completed tasks');
+  popup.remove();
+  popupDoc = await openPopup();
+  check(selection().value === offlineKey && popupDoc.querySelectorAll('.task').length === 0 &&
+    popupDoc.getElementById('copy').disabled && popupDoc.getElementById('clear-completed').disabled &&
+    !popupDoc.getElementById('restore-deleted').hidden &&
+    popupDoc.getElementById('learner-name').textContent === 'Ученик Офлайн',
+    'Reopening hides deleted tasks and offers restoration');
+  popupDoc.getElementById('restore-deleted').click();
+  await waitFor(() => !selection().disabled && popupDoc.querySelectorAll('.task').length === 3, 'Restore deleted homework');
+  check(storedForTest[offlineKey].every(task => !task.deleted && task.done) &&
+    storedForTest['deleted:' + offlineKey].length === 0 && popupDoc.getElementById('restore-deleted').hidden &&
+    popupDoc.querySelector('[data-filter="done"]').getAttribute('aria-pressed') === 'true',
+    'Restoration returns original and edited homework to Done and clears suppression fingerprints');
+  confirmDeletion();
+  await waitFor(() => !selection().disabled && storedForTest[offlineKey].every(task => task.deleted),
+    'Hide homework before learner identity migration');
+  learnerName.setAttribute('data-learner-id', 'stable-full-name-test');
+  await waitFor(() => selection().options.length > 0 && [...selection().options].some(option =>
+    option.textContent === 'Ученик Офлайн' && option.value !== offlineKey), 'Register stable learner identifier');
+  selection().value = [...selection().options].find(option =>
+    option.textContent === 'Ученик Офлайн' && option.value !== offlineKey).value;
+  selection().dispatchEvent(new Event('change'));
+  await waitFor(() => !selection().disabled, 'Select learner with stable identifier');
+  const fullName = 'Константинопольский-Иванов Александр Александрович-Константинович';
+  learnerName.textContent = fullName;
+  await waitFor(() => !selection().disabled && popupDoc.getElementById('learner-name').textContent === fullName,
+    'Full name updates even when learner identifier stays the same');
+  const nameElement = popupDoc.getElementById('learner-name');
+  check(nameElement.getBoundingClientRect().height > parseFloat(popup.contentWindow.getComputedStyle(nameElement).lineHeight),
+    'Long learner full name wraps instead of being clipped');
+  const migratedKey = selection().value;
+  await chrome.runtime.sendMessage({type:'import', key:migratedKey, tasks:[offlineTasks[0]]});
+  await waitFor(() => !selection().disabled, 'Refresh migrated learner after deletion');
+  check(storedForTest[migratedKey].every(task => task.deleted) &&
+    storedForTest['deleted:' + migratedKey].length === 3 && popupDoc.querySelectorAll('.task').length === 0,
+    'Learner identity migration preserves deletion flags and suppression fingerprints');
   check(backgroundListener({type:'learners'}, {id:'test-extension', url:'https://example.com'}, () => {}) !== true,
     'Reject messages from untrusted pages without a tab');
   check(backgroundListener({type:'import', key:offlineKey, tasks:[]},

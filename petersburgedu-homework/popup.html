@@ -11,13 +11,21 @@
   <main>
     <header>
       <h1>Домашние задания</h1>
-      <label class="learner-label" for="learner">Ученик</label>
-      <select id="learner" disabled aria-label="Ученик"></select>
+      <p id="learner-name" aria-label="ФИО ученика" hidden></p>
+      <p id="learner-hint" hidden>Чтобы загрузить ФИО, откройте расписание в дневнике.</p>
+      <div id="learner-picker" hidden>
+        <label class="learner-label" for="learner">Сменить ученика</label>
+        <select id="learner" disabled aria-label="Ученик"></select>
+      </div>
     </header>
     <div class="filters" role="group" aria-label="Статус заданий">
       <button type="button" data-filter="todo" aria-pressed="true">К выполнению</button>
       <button type="button" data-filter="done" aria-pressed="false">Сделано</button>
       <button type="button" data-filter="all" aria-pressed="false">Все</button>
+    </div>
+    <div class="actions">
+      <button id="clear-completed" type="button" disabled>Удалить выполненные</button>
+      <button id="restore-deleted" type="button" hidden>Восстановить удалённые</button>
     </div>
     <p id="status" role="status" hidden></p>
     <ul id="tasks" aria-label="Список заданий" aria-busy="true"></ul>
@@ -28,5 +36,16 @@
       <p class="hint">Новые задания загружаются по кнопке «Обновить неделю» в дневнике.</p>
     </footer>
   </main>
+  <dialog id="delete-dialog" aria-labelledby="delete-title" aria-describedby="delete-summary delete-warning">
+    <form method="dialog">
+      <h2 id="delete-title">Удалить выполненные задания?</h2>
+      <p id="delete-summary"></p>
+      <p id="delete-warning">Удалённые задания будут недоступны для просмотра и копирования. Их можно вернуть кнопкой «Восстановить удалённые».</p>
+      <div class="dialog-actions">
+        <button value="cancel" autofocus>Отмена</button>
+        <button value="delete" id="confirm-delete">Удалить</button>
+      </div>
+    </form>
+  </dialog>
 </body>
 </html>
