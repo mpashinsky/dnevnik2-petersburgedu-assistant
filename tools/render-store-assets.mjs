@@ -34,8 +34,9 @@ const setup = [
   '    getURL(path) { return "chrome-extension://store-preview/" + path; },',
   '    onMessage: { addListener(fn) { handler = fn; } },',
   '    sendMessage(message) {',
-  '      return new Promise(resolve => handler(message,',
-  '        {id:"store-preview", url:chrome.runtime.getURL("popup.html")}, resolve));',
+  '      const sender = location.pathname === "/schedule" ? {id:"store-preview", tab:{id:1}} :',
+  '        {id:"store-preview", url:chrome.runtime.getURL("popup.html")};',
+  '      return new Promise(resolve => handler(message, sender, resolve));',
   '    }',
   '  },',
   '  storage: {',
@@ -103,8 +104,7 @@ const screenshots = [
   { route: '/preview/copy', file: 'screenshots/03-copy.png' },
   { route: '/preview/delete', file: 'screenshots/04-delete-confirmation.png',
     title: 'Удаление заданий', caption: 'Подтверждение с ФИО и количеством выполненных заданий.' },
-  { route: '/preview/restore', file: 'screenshots/05-restore.png',
-    title: 'Можно восстановить', caption: 'Удалённые задания возвращаются в «Сделано» с галочками.' }
+  { route: '/schedule', file: 'screenshots/05-diary.png', width: 1280, height: 800, density: 1 }
 ];
 
 function popupPreview(entry) {
@@ -148,6 +148,61 @@ function gradesPreview() {
     '</tbody></table></div></div><div class="demo">Демонстрационные данные · Расчёт по числовым оценкам за период</div></main>';
 }
 
+function schedulePreview() {
+  const days = ['Понедельник', 'Вторник', 'Среда', 'Четверг', 'Пятница'];
+  const subjects = [
+    ['Математика', 'Русский язык', 'История'],
+    ['Литература', 'Математика', 'Биология'],
+    ['Русский язык', 'География', 'Математика'],
+    ['История', 'Литература', 'Информатика'],
+    ['Математика', 'Биология', 'Русский язык']
+  ];
+  const topics = ['Повторение изученного', 'Практическая работа', 'Работа с учебником'];
+  const style = [
+    'body { width:1280px; height:800px; background:#f0f3f5; font-size:15px; }',
+    '.diary-header { height:76px; padding:0 36px; display:flex; align-items:center; justify-content:space-between; background:white; border-bottom:1px solid #e0e6e9; }',
+    '.diary-brand { display:flex; gap:12px; align-items:center; font-size:23px; font-weight:700; }',
+    '.diary-brand img { width:46px; height:46px; }',
+    '.diary-header nav { display:flex; gap:30px; color:#52666b; }',
+    '.current { color:#12584e; font-weight:650; }',
+    '.diary-demo { background:#edf4f1; padding:8px 12px; border-radius:6px; color:#405d56; font-size:12px; }',
+    '.diary-shell { margin:24px 36px; }',
+    '.studentbar { display:flex; gap:64px; padding:16px 22px; background:white; border:1px solid #e0e6e9; border-radius:8px; margin-bottom:22px; }',
+    '.selector span { display:block; font-size:12px; color:#75848c; margin-bottom:3px; }',
+    '.selector strong { font-size:15px; }',
+    '.diary-card { background:white; padding:24px; border:1px solid #e0e6e9; border-radius:8px; }',
+    '.diary-card h1 { margin:0; font-size:27px; }',
+    '.period { display:flex; justify-content:space-between; margin:18px 0 24px; color:#52666b; }',
+    'list-events { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:10px; }',
+    '.day-header { text-align:center; font-weight:650; margin-bottom:12px; }',
+    '.day-header small { display:block; font-weight:400; color:#75848c; margin-top:3px; }',
+    '.schedule-event { min-height:114px; background:#f5f8f8; border:1px solid #e4ebeb; border-radius:6px; padding:12px; margin-bottom:10px; font-size:13px; }',
+    '.schedule-event__subject { color:#4759da; font-weight:650; margin-bottom:6px; }',
+    '.lesson-number { float:right; color:#53676e; font-size:11px; }',
+    '.topic { color:#546970; margin-bottom:12px; }',
+    '.schedule-event__homework { display:flex; align-items:center; justify-content:space-between; font-size:11px; color:#6c7b81; }',
+    '.schedule-event__icon-button { border:0; background:none; color:#4759da; font-size:17px; }'
+  ].join('\n');
+  return '<style>' + style + '</style><header class="diary-header">' +
+    '<div class="diary-brand"><img src="/icon.svg" alt="">Дневник СПб</div>' +
+    '<nav><span class="current">Уроки</span><span>Отметки</span><span>Посещаемость</span></nav>' +
+    '<div class="diary-demo">Демонстрационные данные</div></header>' +
+    '<main class="diary-shell"><div class="studentbar">' +
+    '<div class="selector"><span>Организация</span><strong>Демонстрационная школа</strong></div>' +
+    '<div class="selector"><span>Класс</span><strong>5 А</strong></div>' +
+    '<div class="selector" data-learner-id="demo"><span>Обучающийся</span><strong>Иванов Алексей Сергеевич</strong></div>' +
+    '</div><section class="diary-card"><h1>Расписание</h1><div class="period">' +
+    '<strong>7 декабря — 13 декабря 2026</strong><span>Предыдущая неделя　·　Текущая неделя　·　Следующая неделя</span></div>' +
+    '<list-events>' + days.map((day, dayIndex) =>
+      '<div><div class="day-header">' + day + '<small>' + (7 + dayIndex) + '.12.2026</small></div>' +
+      subjects[dayIndex].map((subject, lessonIndex) =>
+        '<div class="schedule-event"><span class="lesson-number">' + (lessonIndex + 1) + ' урок</span>' +
+        '<div class="schedule-event__subject">' + subject + '</div><div class="topic">' + topics[lessonIndex] + '</div>' +
+        '<div class="schedule-event__homework">Домашнее задание:<button class="schedule-event__icon-button" type="button">▤</button></div></div>'
+      ).join('') + '</div>'
+    ).join('') + '</list-events></section></main>';
+}
+
 function promoPreview() {
   return '<style>body{width:440px;height:280px;background:radial-gradient(circle at 75% 30%,#237f6c,#0c433c)}' +
     '.book{position:absolute;width:252px;height:252px;left:94px;top:14px}' +
@@ -173,9 +228,6 @@ const server = createServer((req, res) => {
   res.setHeader('Content-Type', 'text/html;charset=utf-8');
   if (path === '/extension/popup.html') {
     const data = structuredClone(saved);
-    if (requestURL.searchParams.get('view') === 'restore') {
-      data[key].find(task => task.id === 'demo-math').done = false;
-    }
     const bootstrap = 'const saved = ' + JSON.stringify(data) + ';\n' + setup;
     res.end(read('popup.html').replace('<head>', '<head><script>' + bootstrap + '</script>'));
     return;
@@ -191,6 +243,14 @@ const server = createServer((req, res) => {
   if (path === '/estimate') {
     content = gradesPreview();
     extra = '<style>' + read('grades.css') + '</style><script>' + read('grades.js') + '</script>';
+  } else if (path === '/schedule') {
+    content = schedulePreview();
+    const data = structuredClone(saved);
+    data[key].find(task => task.id === 'demo-math').done = false;
+    data[key].push({ id:'demo-reading', subject:'Литература', dueDate:'2026-12-10',
+      description:'Прочитать рассказ. Подготовить краткий пересказ.', attachments:[], done:false });
+    const scripts = ['diary.js', 'checklist.js'].map(file => '<script>' + read(file) + '</script>').join('');
+    extra = '<script>const saved = ' + JSON.stringify(data) + ';\n' + setup + '</script>' + scripts;
   } else if (path === '/preview/copy') content = copyPreview();
   else if (entry) content = popupPreview(entry);
   res.end('<!doctype html><html lang="ru"><head><meta charset="utf-8"><style>' + previewCss +
@@ -256,9 +316,11 @@ try {
     const socket = await connect(targets.find(target => target.id === targetId).webSocketDebuggerUrl);
     sockets.push(socket);
     const promo = entry.route === '/promo';
-    // At 640x400 in the store, one CSS pixel remains one displayed pixel.
+    // Close-ups keep native text size at 640x400. The overview shows the desktop layout.
     await rpc(socket, 'Emulation.setDeviceMetricsOverride', {
-      width: promo ? 440 : 640, height: promo ? 280 : 400, deviceScaleFactor: promo ? 1 : 2, mobile: false
+      width: entry.width ?? (promo ? 440 : 640),
+      height: entry.height ?? (promo ? 280 : 400),
+      deviceScaleFactor: entry.density ?? (promo ? 1 : 2), mobile: false
     });
     await rpc(socket, 'Page.navigate', { url: 'http://127.0.0.1:' + server.address().port + entry.route });
     async function evaluate(expression) {
@@ -278,6 +340,10 @@ try {
       await until('document.querySelectorAll("[data-petedu-average]").length === 4');
       const averages = await evaluate('[...document.querySelectorAll("[data-petedu-average]")].map(cell => cell.getAttribute("data-petedu-average"))');
       if (averages.join(',') !== '4,50,3,20,4,50,4,25') throw new Error('Unexpected demonstration averages');
+    } else if (entry.route === '/schedule') {
+      await until('!!document.getElementById("petersburgedu-homework-checklist")');
+      await evaluate('document.getElementById("petersburgedu-homework-checklist").shadowRoot.querySelector(".launch").click()');
+      await until('document.getElementById("petersburgedu-homework-checklist").shadowRoot.querySelectorAll(".task").length === 3');
     } else if (!promo) {
       await until('!!document.querySelector("iframe").contentDocument?.querySelector("#learner-name")?.textContent && document.querySelector("iframe").contentDocument.querySelector("#tasks").getAttribute("aria-busy") === "false"');
       await evaluate('window.popup = document.querySelector("iframe").contentWindow; true');
@@ -288,9 +354,6 @@ try {
       } else if (entry.route === '/preview/delete') {
         await evaluate('popup.document.getElementById("clear-completed").click()');
         await until('popup.document.getElementById("delete-dialog").open');
-      } else if (entry.route === '/preview/restore') {
-        await evaluate('popup.document.getElementById("restore-deleted").click()');
-        await until('popup.document.getElementById("status").textContent.includes("восстановлены") && popup.document.querySelectorAll("#tasks .task").length === 1');
       }
       await evaluate('popup.document.fonts.ready.then(() => true)');
       const clipped = await evaluate('document.querySelector("aside h1") && document.querySelector("aside h1").scrollWidth > document.querySelector("aside h1").clientWidth');
