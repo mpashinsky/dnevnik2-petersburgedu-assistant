@@ -25,6 +25,7 @@
       "js": [
         "diary.js",
         "checklist.js",
+        "grade-rounding.js",
         "grades.js"
       ],
       "css": [

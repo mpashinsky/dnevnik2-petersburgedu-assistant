@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Домашние задания</title>
   <link rel="stylesheet" href="popup.css">
+  <script src="grade-rounding.js" defer></script>
   <script src="popup.js" defer></script>
 </head>
 <body>
@@ -34,6 +35,21 @@
       <button id="copy" type="button" disabled>Скопировать список</button>
       <a href="https://dnevnik2.petersburgedu.ru/schedule" target="_blank" rel="noopener noreferrer">Открыть дневник</a>
       <p class="hint">Новые задания загружаются по кнопке «Обновить неделю» в дневнике.</p>
+      <details class="rounding">
+        <summary>Округление оценок</summary>
+        <form id="rounding-form">
+          <fieldset id="rounding-fields" disabled>
+            <label for="rounding-threshold">Общий порог округления вверх</label>
+            <div class="rounding-input">
+              <input id="rounding-threshold" type="text" inputmode="decimal" autocomplete="off"
+                aria-describedby="rounding-hint rounding-status">
+              <button type="submit">Сохранить</button>
+            </div>
+          </fieldset>
+          <p id="rounding-hint" class="hint">0,50 — классическое округление. При пороге 0,70 среднее 4,70 округляется до 5.</p>
+          <p id="rounding-status" class="hint" role="status" hidden></p>
+        </form>
+      </details>
     </footer>
   </main>
   <dialog id="delete-dialog" aria-labelledby="delete-title" aria-describedby="delete-summary delete-warning">

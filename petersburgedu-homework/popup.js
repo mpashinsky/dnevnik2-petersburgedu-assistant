@@ -12,6 +12,10 @@
   const clearCompleted = document.getElementById('clear-completed');
   const restoreDeleted = document.getElementById('restore-deleted');
   const deleteDialog = document.getElementById('delete-dialog');
+  const roundingForm = document.getElementById('rounding-form');
+  const roundingFields = document.getElementById('rounding-fields');
+  const roundingInput = document.getElementById('rounding-threshold');
+  const roundingStatus = document.getElementById('rounding-status');
   const filters = [...document.querySelectorAll('[data-filter]')];
   let selectedKey = '';
   let tasks = [];
@@ -30,10 +34,10 @@
     return response;
   }
 
-  function announce(message, error = false) {
-    status.textContent = message;
-    status.hidden = !message;
-    status.classList.toggle('error', error);
+  function announce(message, error = false, target = status) {
+    target.textContent = message;
+    target.hidden = !message;
+    target.classList.toggle('error', error);
   }
 
   function visibleTasks() {
@@ -194,7 +198,7 @@
         date = task.dueDate;
       }
       const description = (task.description || '').replace(/\r\n?/g, '\n').split('\n');
-      let firstLine = (task.done ? '☑ ' : '☐ ') + task.subject;
+      let firstLine = task.subject + (task.done ? ' (сделано)' : '');
       if (description[0]) firstLine += ' — ' + description[0];
       lines.push(firstLine, ...description.slice(1).map(line => '  ' + line));
       for (const attachment of task.attachments ?? []) {
@@ -204,6 +208,51 @@
     }
     return lines.join('\n');
   }
+
+  function showRoundingThreshold(threshold) {
+    roundingInput.value = threshold.toFixed(2).replace('.', ',');
+  }
+
+  async function loadRoundingThreshold() {
+    let threshold = gradeRounding.defaultThreshold;
+    try {
+      const saved = (await chrome.storage.local.get(gradeRounding.key))[gradeRounding.key];
+      if (gradeRounding.validThreshold(saved)) threshold = saved;
+    } catch {
+      announce('Не удалось прочитать настройку округления.', true, roundingStatus);
+    }
+    showRoundingThreshold(threshold);
+    roundingFields.disabled = false;
+  }
+
+  roundingInput.addEventListener('input', () => {
+    roundingInput.removeAttribute('aria-invalid');
+    announce('', false, roundingStatus);
+  });
+  roundingForm.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (roundingFields.disabled) return;
+    const text = roundingInput.value.trim();
+    const threshold = Number(text.replace(',', '.'));
+    if (!/^(?:\d+(?:[.,]\d{1,2})?|[.,]\d{1,2})$/.test(text) || !gradeRounding.validThreshold(threshold)) {
+      roundingInput.setAttribute('aria-invalid', 'true');
+      announce('Введите число от 0 до 1 с точностью до двух знаков после запятой.', true, roundingStatus);
+      roundingInput.focus();
+      return;
+    }
+    roundingInput.removeAttribute('aria-invalid');
+    roundingFields.disabled = true;
+    announce('', false, roundingStatus);
+    try {
+      await chrome.storage.local.set({ [gradeRounding.key]: threshold });
+      showRoundingThreshold(threshold);
+      announce('Порог сохранён.', false, roundingStatus);
+    } catch {
+      announce('Не удалось сохранить порог. Повторите попытку.', true, roundingStatus);
+    } finally {
+      roundingFields.disabled = false;
+    }
+  });
 
   learner.addEventListener('change', () => {
     announce('');
@@ -274,4 +323,5 @@
   chrome.storage.onChanged.addListener(syncStorage);
   window.addEventListener('pagehide', () => chrome.storage.onChanged.removeListener(syncStorage));
   load();
+  loadRoundingThreshold();
 })();

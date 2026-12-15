@@ -378,15 +378,15 @@ const suite = `
   document.body.append(gradeFixture);
   const subjectCells = () => [...gradeFixture.querySelectorAll('.date-grid__cell_type_row-name')];
   await waitFor(() => subjectCells().every(cell => cell.hasAttribute('data-petedu-average')), 'Show averages after grade page loads');
-  check(subjectCells()[0].getAttribute('data-petedu-average') === '3,40' &&
+  check(subjectCells()[0].getAttribute('data-petedu-average') === '3,40 (3)' &&
     subjectCells()[0].getAttribute('data-petedu-average-count') === '5',
     'Average includes grade 1 and both grades per day, excludes letters, punctuation, totals, absences, footers and tooltip duplicates');
-  check(subjectCells()[1].getAttribute('data-petedu-average') === '4,33', 'Round repeating average to two decimal places');
+  check(subjectCells()[1].getAttribute('data-petedu-average') === '4,33 (4)', 'Show repeating average to two decimal places');
   check(subjectCells()[2].getAttribute('data-petedu-average') === '—', 'No numeric grades displays dash');
-  check(subjectCells()[3].getAttribute('data-petedu-average') === '5,00', 'Whole-number average keeps two decimal places');
+  check(subjectCells()[3].getAttribute('data-petedu-average') === '5,00 (5)', 'Whole-number average keeps two decimal places');
   check(getComputedStyle(subjectCells()[0], '::after').content.includes('3,40') &&
     getComputedStyle(subjectCells()[0], '::after').position === 'absolute', 'Average badge is styled beside subject text');
-  check(getComputedStyle(subjectCells()[0], '::after').content === '"3,40"', 'Display average without prefix');
+  check(getComputedStyle(subjectCells()[0], '::after').content === '"3,40 (3)"', 'Display rounded grade in parentheses');
   const meanColor = cell => getComputedStyle(cell, '::after').color;
   const nativeGrade = grade => [...gradeFixture.querySelectorAll('.date-grid__container_position_middle .estimate__value')]
     .find(value => !value.closest('v-tooltip') && value.textContent.trim() === String(grade));
@@ -400,7 +400,7 @@ const suite = `
   check(gradeFixture.querySelectorAll('[data-petedu-average]').length === 4, 'Annotate subjects only, not summary or mobile duplicates');
   const firstGrade = gradeFixture.querySelector('.date-grid__container_position_middle .estimate__value');
   firstGrade.textContent = '5';
-  await waitFor(() => subjectCells()[0].getAttribute('data-petedu-average') === '4,20', 'Recalculate when an existing grade changes');
+  await waitFor(() => subjectCells()[0].getAttribute('data-petedu-average') === '4,20 (4)', 'Recalculate when an existing grade changes');
   check(true, 'Average updates automatically when grade text changes');
   const savedRow = gradeFixture.querySelector('.date-grid__container_position_middle table').rows[5];
   const parentOfRow = savedRow.parentNode;
@@ -410,8 +410,8 @@ const suite = `
   await waitFor(() => subjectCells().every(cell => cell.hasAttribute('data-petedu-average')), 'Restore averages after table reload');
   check(true, 'Wait for matching row counts during asynchronous table reload');
   gradeFixture.innerHTML = gradeGrid(['Математика', 'Биология'], [[[2, 4]], [[5]]]);
-  await waitFor(() => subjectCells()[0].getAttribute('data-petedu-average') === '3,00' &&
-    subjectCells()[1].getAttribute('data-petedu-average') === '5,00', 'Recalculate after period or learner replaces table');
+  await waitFor(() => subjectCells()[0].getAttribute('data-petedu-average') === '3,00 (3)' &&
+    subjectCells()[1].getAttribute('data-petedu-average') === '5,00 (5)', 'Recalculate after period or learner replaces table');
   check(true, 'Recalculate after table replacement and changed subject order');
   check(meanColor(subjectCells()[0]) === 'rgb(218, 113, 6)',
     'Use site color for rounded grade 3 even when only grades 2 and 4 are present');
@@ -423,7 +423,7 @@ const suite = `
   history.pushState({}, '', '/profile');
   await waitFor(() => !gradeFixture.querySelector('[data-petedu-average]'), 'Remove averages outside grade page');
   history.pushState({}, '', '/#/estimate');
-  await waitFor(() => subjectCells()[0].getAttribute('data-petedu-average') === '3,00', 'Show averages after hash-route navigation');
+  await waitFor(() => subjectCells()[0].getAttribute('data-petedu-average') === '3,00 (3)', 'Show averages after hash-route navigation');
   check(true, 'Handle SPA navigation away and return to grade page');
   check(openedHomework === 2, 'Grade calculations do not start homework synchronization');
 
@@ -458,6 +458,45 @@ const suite = `
     return popup.contentDocument;
   }
   let popupDoc = await openPopup();
+  const roundingInput = () => popupDoc.getElementById('rounding-threshold');
+  const roundingStatus = () => popupDoc.getElementById('rounding-status');
+  function saveThreshold(value) {
+    roundingInput().value = value;
+    popupDoc.getElementById('rounding-form').requestSubmit();
+  }
+  await waitFor(() => !roundingInput().matches(':disabled'), 'Read rounding setting when popup opens');
+  check(roundingInput().value === '0,50', 'Classic threshold is the default in the popup');
+  history.pushState({}, '', '/estimate');
+  const boundaryGrades = [2.69, 2.7, 3.69, 3.7, 4.49, 4.499, 4.5, 4.62, 4.699, 4.7, 4.56];
+  gradeFixture.innerHTML = gradeGrid(boundaryGrades.map(String), boundaryGrades.map(grade => [[grade]]));
+  const displayedAverages = () => subjectCells().map(cell => cell.getAttribute('data-petedu-average')).join('|');
+  const classicAverages = '2,69 (3)|2,70 (3)|3,69 (4)|3,70 (4)|4,49 (4)|4,50 (4)|4,50 (5)|4,62 (5)|4,70 (5)|4,70 (5)|4,56 (5)';
+  await waitFor(() => displayedAverages() === classicAverages, 'Display classic rounding boundaries');
+  check(true, 'Classic rounding uses the original average and rounds a half up');
+  const classicColor = meanColor(subjectCells()[7]);
+  saveThreshold('1,10');
+  check(roundingInput().getAttribute('aria-invalid') === 'true' && roundingStatus().classList.contains('error') &&
+    storedForTest[gradeRounding.key] === undefined && displayedAverages() === classicAverages,
+    'Invalid shared threshold leaves the classic setting unchanged');
+  failStorageWriteForTest = true;
+  saveThreshold('0,70');
+  await waitFor(() => roundingStatus().classList.contains('error'), 'Report a failed save of the threshold');
+  check(storedForTest[gradeRounding.key] === undefined && displayedAverages() === classicAverages,
+    'Failed setting save leaves the open diary unchanged');
+  saveThreshold('0,70');
+  const schoolAverages = '2,69 (2)|2,70 (3)|3,69 (3)|3,70 (4)|4,49 (4)|4,50 (4)|4,50 (4)|4,62 (4)|4,70 (4)|4,70 (5)|4,56 (4)';
+  await waitFor(() => displayedAverages() === schoolAverages, 'Apply threshold to the open diary');
+  check(storedForTest[gradeRounding.key] === 0.7 && roundingStatus().textContent === 'Порог сохранён.',
+    'One saved threshold applies immediately to all grades');
+  check(classicColor === 'rgb(36, 147, 58)' && meanColor(subjectCells()[7]) === 'rgb(195, 168, 17)',
+    'Changing threshold updates the label color to the newly rounded grade');
+  saveThreshold('0.56');
+  await waitFor(() => subjectCells().at(-1).getAttribute('data-petedu-average') === '4,56 (5)',
+    'An exact threshold with a non-exact binary representation rounds up');
+  check(roundingInput().value === '0,56', 'Decimal points and commas are both accepted');
+  saveThreshold('0,70');
+  await waitFor(() => displayedAverages() === schoolAverages, 'Restore shared threshold for the popup reopen check');
+  history.pushState({}, '', '/profile');
   const selection = () => popupDoc.getElementById('learner');
   check([...selection().options].some(option => option.textContent === 'Тестовый Ученик'),
     'Popup lists names registered by the diary');
@@ -474,15 +513,18 @@ const suite = `
     popupDoc.querySelector('.files a').href === 'https://example.com/rule.pdf',
     'Popup reads saved homework and attachments without the diary page');
   popupDoc.getElementById('copy').click();
-  const todoCopy = 'К 10.12.2026\\n☐ Русский язык — Упражнение 42\\n  Повторить правило\\n  Правило.pdf — https://example.com/rule.pdf\\n  Листок.pdf';
+  const todoCopy = 'К 10.12.2026\\nРусский язык — Упражнение 42\\n  Повторить правило\\n  Правило.pdf — https://example.com/rule.pdf\\n  Листок.pdf';
   await waitFor(() => popup.contentWindow.copiedForTest === todoCopy, 'Copy visible homework with multiline description and attachments');
   popupDoc.querySelector('[data-filter="done"]').click();
   check(popupDoc.querySelectorAll('.task').length === 1 && popupDoc.querySelector('input').checked,
     'Done filter shows completed tasks');
+  const doneCopy = 'К 11.12.2026\\nМатематика (сделано) — Решить задачу 123';
+  popupDoc.getElementById('copy').click();
+  await waitFor(() => popup.contentWindow.copiedForTest === doneCopy, 'Copy completed task with a plain-text status');
   popupDoc.querySelector('[data-filter="all"]').click();
   popupDoc.getElementById('copy').click();
-  await waitFor(() => popup.contentWindow.copiedForTest === todoCopy + '\\n\\nК 11.12.2026\\n☑ Математика — Решить задачу 123',
-    'Copy all filter with date groups and both checkbox symbols');
+  await waitFor(() => popup.contentWindow.copiedForTest === todoCopy + '\\n\\n' + doneCopy,
+    'Copy all filter with plain-text date groups');
   check(popupDoc.getElementById('status').textContent === 'Скопировано', 'Copy reports success');
   popup.contentWindow.copyFailsForTest = true;
   popupDoc.getElementById('copy').click();
@@ -493,6 +535,8 @@ const suite = `
     'Popup saves completion through background without sender.tab');
   popup.remove();
   popupDoc = await openPopup();
+  await waitFor(() => !roundingInput().matches(':disabled'), 'Reload saved grade setting in a fresh popup');
+  check(roundingInput().value === '0,70', 'Shared threshold persists after popup reopening');
   check(selection().value === offlineKey && popupDoc.querySelectorAll('.task').length === 0 &&
     popupDoc.getElementById('copy').disabled, 'Reopening popup remembers learner, defaults to todo, and disables empty copy');
   popupDoc.querySelector('[data-filter="all"]').click();
@@ -642,7 +686,7 @@ const suite = `
   document.body.append(result);
 });`;
 const server = createServer((req, res) => {
-  if (req.url === '/popup.js' || req.url === '/popup.css') {
+  if (['/popup.js', '/popup.css', '/grade-rounding.js'].includes(req.url)) {
     res.setHeader('Content-Type', req.url.endsWith('.js') ? 'text/javascript; charset=utf-8' : 'text/css; charset=utf-8');
     res.end(readFileSync(new URL(req.url.slice(1), root)));
     return;

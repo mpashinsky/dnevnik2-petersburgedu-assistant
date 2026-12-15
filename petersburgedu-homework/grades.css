@@ -3,7 +3,7 @@
 .date-grid__cell_type_row-name[data-petedu-average] {
   position: relative;
   box-sizing: border-box;
-  padding-right: 54px !important;
+  padding-right: 76px !important;
 }
 
 .date-grid .date-grid__container_position_left
@@ -14,7 +14,7 @@
   top: 50%;
   transform: translateY(-50%);
   box-sizing: border-box;
-  min-width: 38px;
+  min-width: 60px;
   padding: 2px 0;
   border: 0;
   background: transparent;

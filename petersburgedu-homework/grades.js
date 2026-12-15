@@ -11,6 +11,7 @@
   let paletteCache = new WeakMap();
   let annotated = new Set();
   let queued = null;
+  let roundingThreshold = gradeRounding.defaultThreshold;
 
   function onGrades() {
     return /^\/estimate(?:\/|$)/.test(location.pathname) ||
@@ -53,9 +54,10 @@
     }
     // Prefer the actual rendered color whenever that grade is present.
     for (const value of values) {
-      const grade = Math.max(2, Number(value.textContent.trim()));
+      const grade = Number(value.textContent.trim());
       colors[grade] = getComputedStyle(value).color;
     }
+    colors[1] ??= colors[2];
     return colors;
   }
 
@@ -72,7 +74,14 @@
       sum += number;
       count++;
     }
-    return { text: count ? format.format(sum / count) : '—', count };
+    return { mean: count ? sum / count : null, count };
+  }
+
+  function roundedGrade(mean) {
+    const whole = Math.floor(mean);
+    // Form the cutoff in hundredths so binary addition cannot move an exact tie.
+    const cutoff = (whole * 100 + Math.round(roundingThreshold * 100)) / 100;
+    return mean > whole && mean >= cutoff ? whole + 1 : whole;
   }
 
   function setAttribute(element, name, value) {
@@ -100,12 +109,16 @@
         if (subjects.length !== rows.length) continue;
         const palette = gradePalette(grid);
         subjects.forEach((subject, index) => {
-          const result = average(rows[index]);
-          setAttribute(subject, averageAttribute, result.text);
-          setAttribute(subject, countAttribute, String(result.count));
-          const grade = result.count ? Math.min(5, Math.max(2,
-            Math.round(Number(result.text.replace(',', '.'))))) : null;
-          const color = palette[grade] ?? '#63737a';
+          const { mean, count } = average(rows[index]);
+          let label = '—';
+          let color = '#63737a';
+          if (mean !== null) {
+            const grade = roundedGrade(mean);
+            label = `${format.format(mean)} (${grade})`;
+            color = palette[Math.min(5, Math.max(1, grade))] ?? color;
+          }
+          setAttribute(subject, averageAttribute, label);
+          setAttribute(subject, countAttribute, String(count));
           if (subject.style.getPropertyValue('--petedu-average-color') !== color) {
             subject.style.setProperty('--petedu-average-color', color);
           }
@@ -125,6 +138,21 @@
   function queueUpdate() {
     if (queued === null) queued = window.setTimeout(update, 60);
   }
+
+  function setRoundingThreshold(value) {
+    roundingThreshold = gradeRounding.validThreshold(value) ? value : gradeRounding.defaultThreshold;
+    queueUpdate();
+  }
+
+  let receivedThresholdChange = false;
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area !== 'local' || !changes[gradeRounding.key]) return;
+    receivedThresholdChange = true;
+    setRoundingThreshold(changes[gradeRounding.key].newValue);
+  });
+  chrome.storage.local.get(gradeRounding.key).then(settings => {
+    if (!receivedThresholdChange) setRoundingThreshold(settings[gradeRounding.key]);
+  }, () => {});
 
   // Own data attributes do not trigger this observer, avoiding a render loop.
   new MutationObserver(records => {
