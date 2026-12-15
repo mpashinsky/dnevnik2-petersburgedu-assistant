@@ -6,11 +6,11 @@
 
 ## Материалы
 
-- `dist/petersburgedu-homework-1.0.1.zip`: пакет расширения; manifest.json лежит в корне ZIP.
+- `dist/petersburgedu-homework-1.0.2.zip` содержит пакет расширения с manifest.json в корне.
 - `petersburgedu-homework/icons/icon-128.png`: иконка магазина 128×128.
 - `store/screenshots/01-homework.png`: крупное окно ДЗ с ФИО, галочками, вложением и кнопками управления.
-- `store/screenshots/02-averages.png`: фрагмент таблицы оценок со средними баллами.
-- `store/screenshots/03-copy.png`: текст из кнопки «Скопировать список» с датами и символами ☐ и ☑.
+- `store/screenshots/02-averages.png`: фрагмент таблицы со средними и округлёнными оценками и указанием порога округления.
+- `store/screenshots/03-copy.png`: текст из кнопки «Скопировать список» с датами и пометками «(сделано)».
 - `store/screenshots/04-delete-confirmation.png`: подтверждение удаления с ФИО и количеством заданий.
 - `store/screenshots/05-diary.png`: общий вид дневника с расписанием и открытой панелью ДЗ на демонстрационных данных.
 - `store/promo-440x280.png`: дополнительный рекламный блок.

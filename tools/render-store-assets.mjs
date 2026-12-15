@@ -138,14 +138,14 @@ function gradesPreview() {
     [[4], [5], [4], [5]],
     [[4], [5], [4], [4]]
   ];
-  return '<main class="grades-page"><h1>Средние оценки рядом с предметом</h1>' +
-    '<p>Фрагмент страницы «Отметки» · II четверть</p><div class="date-grid">' +
+  return '<main class="grades-page"><h1>Средние и округлённые оценки</h1>' +
+    '<p>Фрагмент страницы «Отметки» · Порог округления 0,50</p><div class="date-grid">' +
     '<div class="date-grid__container_position_left"><table class="date-grid__table"><thead><tr><th>Предметы / среднее</th></tr></thead><tbody>' +
     names.map(name => '<tr><td class="date-grid__cell_type_row-name" title="' + name + '">' + name + '</td></tr>').join('') +
     '</tbody></table></div><div class="date-grid__container_position_middle"><table class="date-grid__table"><thead><tr>' +
     ['01 дек', '02 дек', '03 дек', '04 дек'].map(day => '<th>' + day + '</th>').join('') +
     '</tr></thead><tbody>' + grades.map(row => '<tr>' + row.map(gradeCell).join('') + '</tr>').join('') +
-    '</tbody></table></div></div><div class="demo">Демонстрационные данные · Расчёт по числовым оценкам за период</div></main>';
+    '</tbody></table></div></div><div class="demo">Порог задаётся в окне расширения · Демонстрационные данные</div></main>';
 }
 
 function schedulePreview() {
@@ -220,7 +220,7 @@ const server = createServer((req, res) => {
     res.end(readFileSync(new URL('icon.svg', store)));
     return;
   }
-  if (path === '/extension/popup.css' || path === '/extension/popup.js') {
+  if (['/extension/popup.css', '/extension/popup.js', '/extension/grade-rounding.js'].includes(path)) {
     res.setHeader('Content-Type', path.endsWith('.css') ? 'text/css' : 'text/javascript');
     res.end(read(path.split('/').pop()));
     return;
@@ -242,7 +242,9 @@ const server = createServer((req, res) => {
   let extra = '';
   if (path === '/estimate') {
     content = gradesPreview();
-    extra = '<style>' + read('grades.css') + '</style><script>' + read('grades.js') + '</script>';
+    extra = '<style>' + read('grades.css') + '</style>' +
+      '<script>const saved = ' + JSON.stringify(saved) + ';\n' + setup + '</script>' +
+      '<script>' + read('grade-rounding.js') + '</script><script>' + read('grades.js') + '</script>';
   } else if (path === '/schedule') {
     content = schedulePreview();
     const data = structuredClone(saved);
@@ -339,7 +341,7 @@ try {
     if (entry.route === '/estimate') {
       await until('document.querySelectorAll("[data-petedu-average]").length === 4');
       const averages = await evaluate('[...document.querySelectorAll("[data-petedu-average]")].map(cell => cell.getAttribute("data-petedu-average"))');
-      if (averages.join(',') !== '4,50,3,20,4,50,4,25') throw new Error('Unexpected demonstration averages');
+      if (averages.join('|') !== '4,50 (5)|3,20 (3)|4,50 (5)|4,25 (4)') throw new Error('Unexpected demonstration averages');
     } else if (entry.route === '/schedule') {
       await until('!!document.getElementById("petersburgedu-homework-checklist")');
       await evaluate('document.getElementById("petersburgedu-homework-checklist").shadowRoot.querySelector(".launch").click()');
@@ -350,6 +352,10 @@ try {
       if (entry.route === '/preview/copy') {
         await evaluate('popup.document.querySelector("[data-filter=all]").click(); popup.document.getElementById("copy").click()');
         await until('!!popup.copiedText');
+        const copied = await evaluate('popup.copiedText');
+        if (!copied.includes('Математика (сделано)') || /[☐☑]/u.test(copied)) {
+          throw new Error('Unexpected copied homework format');
+        }
         await evaluate('document.getElementById("copied-list").textContent = popup.copiedText; true');
       } else if (entry.route === '/preview/delete') {
         await evaluate('popup.document.getElementById("clear-completed").click()');
